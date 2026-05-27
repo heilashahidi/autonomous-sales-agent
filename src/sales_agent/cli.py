@@ -17,11 +17,13 @@ import argparse
 import json
 import logging
 import os
+import secrets
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Protocol
+from typing import Any, Callable
 
+from sales_agent.client import AnthropicClient
 from sales_agent.core.conversation import (
     CallResult,
     ConversationRunner,
@@ -29,16 +31,12 @@ from sales_agent.core.conversation import (
 )
 from sales_agent.core.turn import Turn
 from sales_agent.prompts.loader import assemble_system_prompt
-from sales_agent.versioning import compute_agent_version, compute_agent_version_full
+from sales_agent.versioning import compute_agent_version
 
 logger = logging.getLogger(__name__)
 
 
-class _AnthropicClient(Protocol):
-    messages: Any
-
-
-ClientFactory = Callable[[str | None], _AnthropicClient]
+ClientFactory = Callable[[str | None], AnthropicClient]
 
 
 def main(
@@ -110,6 +108,12 @@ def _cmd_run(args: argparse.Namespace, *, client_factory: ClientFactory) -> int:
     api_key = args.api_key or os.environ.get("ANTHROPIC_API_KEY")
     client = client_factory(api_key)
 
+    # Compute the version once at the start of the run so the directory name
+    # and the result.json version field cannot disagree, even if prompt or KB
+    # files are edited mid-run.
+    version_full = compute_agent_version(full=True)
+    version = version_full[:12]
+
     runner = ConversationRunner(
         prospect_callback=_make_scripted_callback(script),
         system_prompt=assemble_system_prompt(),
@@ -118,8 +122,8 @@ def _cmd_run(args: argparse.Namespace, *, client_factory: ClientFactory) -> int:
     )
 
     result = runner.run()
-    run_dir = _make_run_dir(args.output_dir)
-    _write_artifacts(run_dir, result)
+    run_dir = _make_run_dir(args.output_dir, version)
+    _write_artifacts(run_dir, result, version=version, version_full=version_full)
 
     print(f"Run wrote to: {run_dir}")
     print(f"  termination_reason: {result.termination_reason}")
@@ -128,7 +132,7 @@ def _cmd_run(args: argparse.Namespace, *, client_factory: ClientFactory) -> int:
     return 0 if result.termination_reason != "agent_error" else 3
 
 
-def _default_client_factory(api_key: str | None) -> _AnthropicClient:
+def _default_client_factory(api_key: str | None) -> AnthropicClient:
     """Construct a real Anthropic client. Imported lazily so the CLI test suite
     does not require the anthropic package to be importable for paths that don't
     instantiate the real client.
@@ -156,32 +160,43 @@ def _load_prospect_script(path: Path) -> list[str]:
 def _make_scripted_callback(
     script: list[str],
 ) -> Callable[[list[Turn]], str | None]:
-    state = {"index": 0}
+    index = 0
 
     def callback(transcript: list[Turn]) -> str | None:
-        if state["index"] >= len(script):
+        nonlocal index
+        if index >= len(script):
             return None
-        text = script[state["index"]]
-        state["index"] += 1
+        text = script[index]
+        index += 1
         return text
 
     return callback
 
 
-def _make_run_dir(output_dir: Path) -> Path:
+def _make_run_dir(output_dir: Path, version: str) -> Path:
+    """Create a run directory under ``output_dir``.
+
+    Timestamp resolution is milliseconds + a 6-char random suffix so concurrent
+    harness invocations within the same UTC second don't collide on
+    ``FileExistsError`` after burning LLM tokens.
+    """
     output_dir.mkdir(parents=True, exist_ok=True)
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    version = compute_agent_version()
-    run_dir = output_dir / f"{timestamp}-{version}"
+    now = datetime.now(timezone.utc)
+    timestamp = now.strftime("%Y%m%dT%H%M%S") + f"_{now.microsecond // 1000:03d}Z"
+    suffix = secrets.token_hex(3)
+    run_dir = output_dir / f"{timestamp}-{version}-{suffix}"
     run_dir.mkdir(parents=True, exist_ok=False)
     return run_dir
 
 
-def _write_artifacts(run_dir: Path, result: CallResult) -> None:
+def _write_artifacts(
+    run_dir: Path,
+    result: CallResult,
+    *,
+    version: str,
+    version_full: str,
+) -> None:
     """Write transcript.jsonl, result.json, and version.txt."""
-    version = compute_agent_version()
-    full_version = compute_agent_version_full()
-
     transcript_path = run_dir / "transcript.jsonl"
     with transcript_path.open("w", encoding="utf-8") as fh:
         for turn in result.transcript:
@@ -189,7 +204,7 @@ def _write_artifacts(run_dir: Path, result: CallResult) -> None:
 
     result_payload: dict[str, Any] = {
         "version": version,
-        "version_full": full_version,
+        "version_full": version_full,
         "termination_reason": result.termination_reason,
         "final_state": result.final_state.model_dump(),
         "audit_log": [event.model_dump() for event in result.audit_log],
@@ -201,7 +216,7 @@ def _write_artifacts(run_dir: Path, result: CallResult) -> None:
     )
 
     (run_dir / "version.txt").write_text(
-        f"{version}\n{full_version}\n", encoding="utf-8"
+        f"{version}\n{version_full}\n", encoding="utf-8"
     )
 
 

@@ -10,11 +10,11 @@ output on Claude Sonnet 4.6 (resolves the P1 finding flagged during doc review).
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
-from typing import Any, Literal, Protocol
+from typing import Any, Literal
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
+from sales_agent.client import AnthropicClient
 from sales_agent.contracts.envelope import Envelope, envelope_tool_input_schema
 from sales_agent.contracts.state import AgentState
 
@@ -28,19 +28,17 @@ MAX_VALIDATION_RETRIES = 2
 
 
 class Turn(BaseModel):
-    """A single turn in the running transcript."""
+    """A single immutable turn in the running transcript.
+
+    Frozen so a prospect_callback cannot mutate a transcript it received from
+    the runner (defensive against harness/callback bugs).
+    """
+
+    model_config = ConfigDict(frozen=True)
 
     role: Literal["agent", "prospect"]
     text: str
     turn_index: int
-
-
-class _AnthropicMessagesAPI(Protocol):
-    def create(self, **kwargs: Any) -> Any: ...
-
-
-class _AnthropicClient(Protocol):
-    messages: _AnthropicMessagesAPI
 
 
 class EnvelopeGenerationError(RuntimeError):
@@ -55,19 +53,11 @@ class EnvelopeGenerationError(RuntimeError):
         self.last_error = last_error
 
 
-@dataclass(frozen=True)
-class TurnCallLog:
-    """Captured artifact of a single LLM call (success path)."""
-
-    attempt: int
-    raw_tool_input: dict[str, Any]
-
-
 def run_turn(
     prospect_turn: str | None,
     state: AgentState,
     transcript: list[Turn],
-    client: _AnthropicClient,
+    client: AnthropicClient,
     *,
     system_prompt: str,
     model: str = DEFAULT_MODEL,

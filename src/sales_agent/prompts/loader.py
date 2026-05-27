@@ -46,12 +46,17 @@ def normalized_prompt_and_kb() -> tuple[str, str]:
     cosmetic edits (extra blank lines, trailing spaces) leave the agent-version
     hash unchanged while substantive edits churn it.
     """
-    template = _normalize(_TEMPLATE_PATH.read_text(encoding="utf-8"))
-    kb = _normalize(_KB_PATH.read_text(encoding="utf-8"))
+    template = normalize(_TEMPLATE_PATH.read_text(encoding="utf-8"))
+    kb = normalize(_KB_PATH.read_text(encoding="utf-8"))
     return template, kb
 
 
-def _normalize(text: str) -> str:
+def normalize(text: str) -> str:
+    """Whitespace-normalize text for stable content hashing.
+
+    Strips trailing whitespace per line, collapses runs of blank lines to one,
+    and ensures exactly one trailing newline.
+    """
     lines = [line.rstrip() for line in text.splitlines()]
     out: list[str] = []
     blank = False

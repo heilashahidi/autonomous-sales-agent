@@ -14,22 +14,26 @@ from __future__ import annotations
 
 import hashlib
 
-from sales_agent.prompts.loader import _normalize, normalized_prompt_and_kb
+from sales_agent.prompts.loader import normalize, normalized_prompt_and_kb
 
 
 HASH_TRUNCATION = 12
 
 
-def compute_agent_version() -> str:
-    """Return a truncated (12-char) SHA256 over the normalized prompt + KB bundle."""
+def compute_agent_version(full: bool = False) -> str:
+    """Return the SHA256 over the normalized prompt + KB bundle.
+
+    Pass ``full=True`` for the 64-char hex digest; default returns the
+    12-char prefix.
+    """
     template, kb = normalized_prompt_and_kb()
-    return _hash(template, kb)[:HASH_TRUNCATION]
+    digest = _hash(template, kb)
+    return digest if full else digest[:HASH_TRUNCATION]
 
 
 def compute_agent_version_full() -> str:
-    """Return the full 64-char SHA256 hex digest. Logged alongside the truncated version."""
-    template, kb = normalized_prompt_and_kb()
-    return _hash(template, kb)
+    """Return the full 64-char SHA256 hex digest. Alias for ``compute_agent_version(full=True)``."""
+    return compute_agent_version(full=True)
 
 
 def compute_version_from_text(template_text: str, kb_text: str) -> str:
@@ -38,8 +42,8 @@ def compute_version_from_text(template_text: str, kb_text: str) -> str:
     Applies the same normalization rule as ``compute_agent_version`` so cosmetic
     edits (extra blank lines, trailing whitespace) leave the hash stable.
     """
-    template = _normalize(template_text)
-    kb = _normalize(kb_text)
+    template = normalize(template_text)
+    kb = normalize(kb_text)
     return _hash(template, kb)[:HASH_TRUNCATION]
 
 

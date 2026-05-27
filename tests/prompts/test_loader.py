@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from sales_agent.prompts.loader import (
     KB_PLACEHOLDER,
-    _normalize,
+    normalize,
     assemble_system_prompt,
     normalized_prompt_and_kb,
 )
@@ -76,16 +76,16 @@ class TestNormalizedPromptAndKB:
 
 class TestNormalize:
     def test_strips_trailing_whitespace_per_line(self) -> None:
-        assert _normalize("hello   \nworld   \n") == "hello\nworld\n"
+        assert normalize("hello   \nworld   \n") == "hello\nworld\n"
 
     def test_collapses_runs_of_blank_lines(self) -> None:
-        assert _normalize("a\n\n\n\nb\n") == "a\n\nb\n"
+        assert normalize("a\n\n\n\nb\n") == "a\n\nb\n"
 
     def test_ensures_single_trailing_newline(self) -> None:
-        assert _normalize("a\nb") == "a\nb\n"
-        assert _normalize("a\nb\n\n\n") == "a\nb\n"
+        assert normalize("a\nb") == "a\nb\n"
+        assert normalize("a\nb\n\n\n") == "a\nb\n"
 
-    def test_whitespace_only_change_normalizes_to_same(self) -> None:
-        a = _normalize("section one\n\nsection two\n")
-        b = _normalize("section one  \n   \n\n\nsection two\n\n\n")
+    def test_whitespace_only_changenormalizes_to_same(self) -> None:
+        a = normalize("section one\n\nsection two\n")
+        b = normalize("section one  \n   \n\n\nsection two\n\n\n")
         assert a == b

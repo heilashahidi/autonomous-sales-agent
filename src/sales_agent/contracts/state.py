@@ -8,7 +8,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class DiscoveryFields(BaseModel):
-    """The five required discovery fields the agent must capture before closing."""
+    """The five discovery fields the agent must capture before closing.
+
+    All fields default to ``None`` so this model serves dual duty: the cumulative
+    discovery state inside ``AgentState`` (where ``None`` means "not yet captured")
+    AND the partial discovery update emitted in an envelope's ``state_updates``
+    (where only the fields being updated this turn are present).
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -17,6 +23,14 @@ class DiscoveryFields(BaseModel):
     urgency: str | None = None
     budget_hint: str | None = None
     schedule: str | None = None
+
+
+# Backwards-compatible alias. ``DiscoveryUpdate`` and ``DiscoveryFields`` are
+# structurally identical (all fields optional with ``extra='forbid'``), so the
+# update type is the same shape as the cumulative state. Kept as an alias so
+# existing imports keep working without the divergence risk of two parallel
+# class definitions.
+DiscoveryUpdate = DiscoveryFields
 
 
 class AgentState(BaseModel):
@@ -31,18 +45,6 @@ class AgentState(BaseModel):
     escalated: bool = False
 
 
-class DiscoveryUpdate(BaseModel):
-    """Partial discovery update emitted in an envelope's state_updates."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    subject: str | None = None
-    grade: str | None = None
-    urgency: str | None = None
-    budget_hint: str | None = None
-    schedule: str | None = None
-
-
 class StateUpdates(BaseModel):
     """Partial state delta the agent emits per turn.
 
@@ -54,7 +56,7 @@ class StateUpdates(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    discovery: DiscoveryUpdate | None = None
+    discovery: DiscoveryFields | None = None
     objection_surfaced: bool | None = None
     true_need_reframed: bool | None = None
     booked: bool | None = None

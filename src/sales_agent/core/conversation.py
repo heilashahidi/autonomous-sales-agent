@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Callable, Literal, Protocol
+from typing import Callable, Literal
 
+from sales_agent.client import AnthropicClient
 from sales_agent.contracts.envelope import Envelope
 from sales_agent.contracts.events import Event
 from sales_agent.contracts.state import AgentState, merge_state
@@ -48,10 +49,6 @@ transcript and walk a pre-canned script.
 """
 
 
-class _AnthropicClient(Protocol):
-    messages: Any
-
-
 @dataclass
 class CallResult:
     """Output of one full call lifecycle."""
@@ -85,7 +82,7 @@ class ConversationRunner:
         self,
         prospect_callback: ProspectCallback,
         system_prompt: str,
-        client: _AnthropicClient,
+        client: AnthropicClient,
         max_turns: int = DEFAULT_MAX_TURNS,
         model: str = DEFAULT_MODEL,
         max_tokens: int = DEFAULT_MAX_TOKENS,
@@ -106,9 +103,7 @@ class ConversationRunner:
         next_turn_index = 0
 
         # ---- Greeting turn ----
-        greeting = self._safe_run_turn(
-            None, state, transcript, transcript_so_far_index=next_turn_index
-        )
+        greeting = self._safe_run_turn(None, state, transcript)
         if isinstance(greeting, str):
             return CallResult(
                 final_state=state,
@@ -164,9 +159,7 @@ class ConversationRunner:
                 )
 
             # Agent turn
-            agent_result = self._safe_run_turn(
-                prospect_text, state, transcript, transcript_so_far_index=next_turn_index
-            )
+            agent_result = self._safe_run_turn(prospect_text, state, transcript)
             if isinstance(agent_result, str):
                 return CallResult(
                     final_state=state,
@@ -199,9 +192,9 @@ class ConversationRunner:
         prospect_turn: str | None,
         state: AgentState,
         transcript: list[Turn],
-        transcript_so_far_index: int,
     ) -> Envelope | str:
         """Run one agent turn. Return the Envelope on success, or an error string on failure."""
+        turn_index = len(transcript)
         try:
             return run_turn(
                 prospect_turn,
@@ -213,8 +206,8 @@ class ConversationRunner:
                 max_tokens=self.max_tokens,
             )
         except EnvelopeGenerationError as exc:
-            logger.warning("EnvelopeGenerationError at turn_index=%d", transcript_so_far_index)
-            return f"EnvelopeGenerationError at turn {transcript_so_far_index}: {exc}"
+            logger.warning("EnvelopeGenerationError at turn_index=%d", turn_index)
+            return f"EnvelopeGenerationError at turn {turn_index}: {exc}"
 
 
 def _terminal_reason_from_events(events: list[Event]) -> TerminationReason | None:
