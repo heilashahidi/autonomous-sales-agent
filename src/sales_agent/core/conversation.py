@@ -1,0 +1,239 @@
+"""Multi-turn conversation runner: greeting + alternating loop + termination.
+
+Owns the full call lifecycle. Catches every failure mode that should produce
+artifacts rather than crash the CLI: ``EnvelopeGenerationError`` from U5 and
+unhandled ``prospect_callback`` exceptions both terminate the call with
+``agent_error`` and a captured error summary.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from typing import Any, Callable, Literal, Protocol
+
+from sales_agent.contracts.envelope import Envelope
+from sales_agent.contracts.events import Event
+from sales_agent.contracts.state import AgentState, merge_state
+from sales_agent.core.turn import (
+    DEFAULT_MAX_TOKENS,
+    DEFAULT_MODEL,
+    EnvelopeGenerationError,
+    Turn,
+    run_turn,
+)
+
+logger = logging.getLogger(__name__)
+
+
+DEFAULT_MAX_TURNS = 40
+
+
+TerminationReason = Literal[
+    "booked",
+    "escalated",
+    "prospect_ended",
+    "max_turns",
+    "agent_error",
+]
+
+
+ProspectCallback = Callable[[list[Turn]], str | None]
+"""Returns the next prospect utterance, or None to signal the prospect ended the call.
+
+Receives the running transcript so the callback can play a persona that responds
+in context (used by the synthetic-prospect harness). For deterministic test
+fixtures (and the CLI's --prospect-script mode), the callback can ignore the
+transcript and walk a pre-canned script.
+"""
+
+
+class _AnthropicClient(Protocol):
+    messages: Any
+
+
+@dataclass
+class CallResult:
+    """Output of one full call lifecycle."""
+
+    final_state: AgentState
+    transcript: list[Turn] = field(default_factory=list)
+    audit_log: list[Event] = field(default_factory=list)
+    termination_reason: TerminationReason = "max_turns"
+    error: str | None = None
+
+
+class ConversationRunner:
+    """Runs one call end-to-end.
+
+    Lifecycle:
+      1. Greeting (turn 0, agent, ``prospect_turn=None``).
+      2. Alternating prospect / agent turns until termination.
+
+    Termination check order (highest-priority first inside an envelope):
+      1. ``EnvelopeGenerationError`` from U5 → ``agent_error``.
+      2. ``prospect_callback`` raised → ``agent_error``.
+      3. ``book_trial`` event in envelope → ``booked``.
+      4. ``escalate`` event in envelope → ``escalated``.
+      5. ``prospect_callback`` returned ``None`` → ``prospect_ended``.
+      6. ``next_turn_index >= max_turns`` → ``max_turns``.
+
+    State starts empty on every ``run()`` call (origin R12: no cross-call memory).
+    """
+
+    def __init__(
+        self,
+        prospect_callback: ProspectCallback,
+        system_prompt: str,
+        client: _AnthropicClient,
+        max_turns: int = DEFAULT_MAX_TURNS,
+        model: str = DEFAULT_MODEL,
+        max_tokens: int = DEFAULT_MAX_TOKENS,
+    ) -> None:
+        if max_turns < 1:
+            raise ValueError(f"max_turns must be >= 1, got {max_turns}")
+        self.prospect_callback = prospect_callback
+        self.system_prompt = system_prompt
+        self.client = client
+        self.max_turns = max_turns
+        self.model = model
+        self.max_tokens = max_tokens
+
+    def run(self) -> CallResult:
+        state = AgentState()
+        transcript: list[Turn] = []
+        audit_log: list[Event] = []
+        next_turn_index = 0
+
+        # ---- Greeting turn ----
+        greeting = self._safe_run_turn(
+            None, state, transcript, transcript_so_far_index=next_turn_index
+        )
+        if isinstance(greeting, str):
+            return CallResult(
+                final_state=state,
+                transcript=transcript,
+                audit_log=audit_log,
+                termination_reason="agent_error",
+                error=greeting,
+            )
+        envelope = greeting
+        transcript.append(Turn(role="agent", text=envelope.text, turn_index=next_turn_index))
+        audit_log.extend(envelope.events)
+        state = merge_state(state, envelope.state_updates)
+        next_turn_index += 1
+
+        terminal = _terminal_reason_from_events(envelope.events)
+        if terminal is not None:
+            return CallResult(state, transcript, audit_log, terminal)
+
+        # ---- Alternating loop ----
+        while next_turn_index < self.max_turns:
+            # Prospect turn
+            try:
+                prospect_text = self.prospect_callback(transcript)
+            except Exception as exc:
+                logger.exception("prospect_callback raised")
+                return CallResult(
+                    final_state=state,
+                    transcript=transcript,
+                    audit_log=audit_log,
+                    termination_reason="agent_error",
+                    error=f"prospect_callback raised: {type(exc).__name__}: {exc}",
+                )
+
+            if prospect_text is None:
+                return CallResult(
+                    final_state=state,
+                    transcript=transcript,
+                    audit_log=audit_log,
+                    termination_reason="prospect_ended",
+                )
+
+            transcript.append(
+                Turn(role="prospect", text=prospect_text, turn_index=next_turn_index)
+            )
+            next_turn_index += 1
+
+            if next_turn_index >= self.max_turns:
+                return CallResult(
+                    final_state=state,
+                    transcript=transcript,
+                    audit_log=audit_log,
+                    termination_reason="max_turns",
+                )
+
+            # Agent turn
+            agent_result = self._safe_run_turn(
+                prospect_text, state, transcript, transcript_so_far_index=next_turn_index
+            )
+            if isinstance(agent_result, str):
+                return CallResult(
+                    final_state=state,
+                    transcript=transcript,
+                    audit_log=audit_log,
+                    termination_reason="agent_error",
+                    error=agent_result,
+                )
+            envelope = agent_result
+            transcript.append(
+                Turn(role="agent", text=envelope.text, turn_index=next_turn_index)
+            )
+            audit_log.extend(envelope.events)
+            state = merge_state(state, envelope.state_updates)
+            next_turn_index += 1
+
+            terminal = _terminal_reason_from_events(envelope.events)
+            if terminal is not None:
+                return CallResult(state, transcript, audit_log, terminal)
+
+        return CallResult(
+            final_state=state,
+            transcript=transcript,
+            audit_log=audit_log,
+            termination_reason="max_turns",
+        )
+
+    def _safe_run_turn(
+        self,
+        prospect_turn: str | None,
+        state: AgentState,
+        transcript: list[Turn],
+        transcript_so_far_index: int,
+    ) -> Envelope | str:
+        """Run one agent turn. Return the Envelope on success, or an error string on failure."""
+        try:
+            return run_turn(
+                prospect_turn,
+                state,
+                transcript,
+                self.client,
+                system_prompt=self.system_prompt,
+                model=self.model,
+                max_tokens=self.max_tokens,
+            )
+        except EnvelopeGenerationError as exc:
+            logger.warning("EnvelopeGenerationError at turn_index=%d", transcript_so_far_index)
+            return f"EnvelopeGenerationError at turn {transcript_so_far_index}: {exc}"
+
+
+def _terminal_reason_from_events(events: list[Event]) -> TerminationReason | None:
+    """Return the terminal-event reason for this envelope, or None if non-terminal.
+
+    Priority: book_trial wins over escalate when (defensively) both are emitted in
+    the same envelope. This is documented as the priority order in the runner's
+    class docstring and should not be reachable under a well-prompted agent.
+    """
+    has_book = any(e.type == "book_trial" for e in events)
+    has_escalate = any(e.type == "escalate" for e in events)
+    if has_book and has_escalate:
+        logger.warning(
+            "envelope contained both book_trial and escalate events; "
+            "treating as booked per documented priority"
+        )
+        return "booked"
+    if has_book:
+        return "booked"
+    if has_escalate:
+        return "escalated"
+    return None
