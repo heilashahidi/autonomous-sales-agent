@@ -92,18 +92,28 @@ def run_turn(
     last_error: ValidationError | None = None
 
     for attempt in range(MAX_VALIDATION_RETRIES + 1):
-        response = client.messages.create(
-            model=model,
-            max_tokens=max_tokens,
-            system=system_prompt,
-            messages=messages,
-            tools=[tool_spec],
-            tool_choice={"type": "tool", "name": TOOL_NAME},
-        )
-
-        raw_input = _extract_tool_input(response)
-
+        # SDK-level failures (network, rate limit, anthropic.APIError) are
+        # terminal — wrap in EnvelopeGenerationError so the runner can write
+        # an agent_error artifact instead of crashing with a raw traceback.
         try:
+            response = client.messages.create(
+                model=model,
+                max_tokens=max_tokens,
+                system=system_prompt,
+                messages=messages,
+                tools=[tool_spec],
+                tool_choice={"type": "tool", "name": TOOL_NAME},
+            )
+        except Exception as sdk_exc:
+            raise EnvelopeGenerationError(
+                f"Anthropic API call failed: {type(sdk_exc).__name__}: {sdk_exc}"
+            ) from sdk_exc
+
+        # Both extraction failures (malformed tool_use block) and schema
+        # violations are retryable — the addendum surfaces the error so the
+        # LLM can correct itself on the next attempt.
+        try:
+            raw_input = _extract_tool_input(response)
             envelope = Envelope.model_validate(raw_input)
             logger.info("run_turn: validated envelope on attempt %d", attempt + 1)
             return envelope
@@ -116,6 +126,14 @@ def run_turn(
                 err,
             )
             messages = _append_retry_addendum(messages, raw_input, err)
+        except EnvelopeGenerationError as err:
+            logger.warning(
+                "run_turn: tool-use extraction failed on attempt %d/%d: %s",
+                attempt + 1,
+                MAX_VALIDATION_RETRIES + 1,
+                err,
+            )
+            messages = _append_retry_addendum(messages, None, err)
 
     raise EnvelopeGenerationError(
         f"LLM failed to produce a schema-valid envelope after "
@@ -132,7 +150,21 @@ def _assemble_user_message(
 ) -> str:
     """Build the user message body. Never echo conversation history inside a JSON field."""
     state_snapshot = state.model_dump_json(indent=2)
-    transcript_block = _render_transcript(transcript, transcript_window)
+
+    # Avoid duplicating the latest prospect turn — the conversation runner
+    # appends it before calling run_turn, but it's about to be highlighted in
+    # the latest_prospect_turn block. Render history *before* the latest input.
+    if (
+        prospect_turn is not None
+        and transcript
+        and transcript[-1].role == "prospect"
+        and transcript[-1].text == prospect_turn
+    ):
+        history = transcript[:-1]
+    else:
+        history = transcript
+
+    transcript_block = _render_transcript(history, transcript_window)
     if prospect_turn is None:
         latest_block = "[greeting turn — no prospect input yet; open the conversation warmly]"
     else:
@@ -201,14 +233,14 @@ def _extract_tool_input(response: Any) -> dict[str, Any]:
 def _append_retry_addendum(
     messages: list[dict[str, Any]],
     last_raw_input: dict[str, Any] | None,
-    error: ValidationError,
+    error: ValidationError | EnvelopeGenerationError,
 ) -> list[dict[str, Any]]:
-    """Add an assistant + user pair that surfaces the validation error for retry context."""
+    """Add an assistant + user pair that surfaces the error to the LLM for retry."""
     addendum_user = (
-        "That envelope failed schema validation with the following error. "
-        "Re-emit a corrected envelope using the emit_envelope tool. Do not add "
+        "Your previous response could not be processed. The reason is below. "
+        "Re-emit a valid envelope using the emit_envelope tool. Do not add "
         "narration; just call the tool again with valid input.\n\n"
-        f"Validation error:\n{error}"
+        f"Error:\n{error}"
     )
     new_messages = list(messages)
     new_messages.append(

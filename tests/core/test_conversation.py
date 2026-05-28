@@ -256,6 +256,131 @@ class TestStateMergeAcrossTurns:
         assert result.final_state.booked is True
 
 
+class TestMaxTurnsEqualsTwo:
+    def test_prospect_fills_final_slot_triggers_mid_loop_guard(
+        self, mock_anthropic_client, envelope_factory
+    ) -> None:
+        """R3: with max_turns=2, the prospect turn occupies turn_index=1; the agent
+        has no slot for a response, so the mid-loop guard must fire."""
+        mock_anthropic_client.queue_envelope(envelope_factory(text="Hi, I'm Alex."))
+
+        runner = ConversationRunner(
+            prospect_callback=_scripted("Hi, I'm asking about tutoring."),
+            system_prompt=SYSTEM_PROMPT,
+            client=mock_anthropic_client,
+            max_turns=2,
+        )
+
+        result = runner.run()
+
+        assert result.termination_reason == "max_turns"
+        assert len(result.transcript) == 2  # greeting + prospect, no second agent turn
+        assert result.transcript[0].role == "agent"
+        assert result.transcript[1].role == "prospect"
+
+
+class TestMidCallEnvelopeError:
+    def test_mid_call_error_preserves_partial_transcript_and_audit(
+        self, mock_anthropic_client, envelope_factory
+    ) -> None:
+        """R4: when an EnvelopeGenerationError happens mid-conversation, the partial
+        transcript and audit log up to that turn must be preserved in CallResult."""
+        mock_anthropic_client.queue_envelopes(
+            [
+                envelope_factory(
+                    text="Hi, I'm Alex.",
+                    events=[{"type": "discovery_question_asked", "field": "subject"}],
+                ),
+                envelope_factory(
+                    text="Got it, math help.",
+                    state_updates={"discovery": {"subject": "math"}},
+                    events=[
+                        {"type": "objection_surfaced", "objection_summary": "anxious"}
+                    ],
+                ),
+            ]
+        )
+        # The third call (turn 4 — agent's response to second prospect turn)
+        # exhausts all retries.
+        for _ in range(5):
+            mock_anthropic_client.queue_envelope({"events": [], "state_updates": {}})
+
+        runner = ConversationRunner(
+            prospect_callback=_scripted("I need math help.", "tell me more"),
+            system_prompt=SYSTEM_PROMPT,
+            client=mock_anthropic_client,
+        )
+
+        result = runner.run()
+
+        assert result.termination_reason == "agent_error"
+        # Greeting + prospect 1 + agent 2 + prospect 3 = 4 turns before failure.
+        assert len(result.transcript) >= 3
+        assert result.final_state.discovery.subject == "math"
+        # Audit log has events from the surviving turns.
+        event_types = [e.type for e in result.audit_log]
+        assert "discovery_question_asked" in event_types
+        assert "objection_surfaced" in event_types
+        assert result.error is not None
+        assert "EnvelopeGenerationError" in result.error
+
+
+class TestStateReconciliation:
+    def test_book_trial_event_forces_booked_true_even_if_agent_forgot(
+        self, mock_anthropic_client, envelope_factory
+    ) -> None:
+        """R8: when the agent emits book_trial but forgets to set state.booked,
+        the runner reconciles the state so termination_reason and final_state agree."""
+        mock_anthropic_client.queue_envelopes(
+            [
+                envelope_factory(text="Hi."),
+                # Agent emits book_trial event but does NOT set booked=True.
+                envelope_factory(
+                    text="Booking your trial now.",
+                    events=[{"type": "book_trial"}],
+                    state_updates={},
+                ),
+            ]
+        )
+
+        runner = ConversationRunner(
+            prospect_callback=_scripted("yes please"),
+            system_prompt=SYSTEM_PROMPT,
+            client=mock_anthropic_client,
+        )
+
+        result = runner.run()
+
+        assert result.termination_reason == "booked"
+        # Runner reconciled the missing state_update.
+        assert result.final_state.booked is True
+
+    def test_escalate_event_forces_escalated_true_even_if_agent_forgot(
+        self, mock_anthropic_client, envelope_factory
+    ) -> None:
+        mock_anthropic_client.queue_envelopes(
+            [
+                envelope_factory(text="Hi."),
+                envelope_factory(
+                    text="Let me get someone.",
+                    events=[{"type": "escalate", "reason": "discount request"}],
+                    state_updates={},
+                ),
+            ]
+        )
+
+        runner = ConversationRunner(
+            prospect_callback=_scripted("Can I get 20% off?"),
+            system_prompt=SYSTEM_PROMPT,
+            client=mock_anthropic_client,
+        )
+
+        result = runner.run()
+
+        assert result.termination_reason == "escalated"
+        assert result.final_state.escalated is True
+
+
 class TestNoCrossCallMemory:
     def test_two_consecutive_runs_share_no_state(
         self, mock_anthropic_client, envelope_factory

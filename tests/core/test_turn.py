@@ -255,7 +255,9 @@ class TestValidationRetry:
         # Original user message + assistant addendum + retry user message.
         assert len(second_call["messages"]) == 3
         assert second_call["messages"][-1]["role"] == "user"
-        assert "schema validation" in second_call["messages"][-1]["content"].lower()
+        retry_content = second_call["messages"][-1]["content"].lower()
+        assert "could not be processed" in retry_content
+        assert "emit_envelope" in retry_content
 
     def test_all_retries_exhausted_raises(
         self,
@@ -314,6 +316,169 @@ class TestExtraFieldRejection:
         assert result.text == "recovered"
         assert result.state_updates.discovery is not None
         assert result.state_updates.discovery.grade == "7"
+
+
+class TestSDKExceptionWrapping:
+    def test_sdk_error_during_messages_create_wraps_as_envelope_generation_error(
+        self,
+        mock_anthropic_client,
+        state,
+        empty_transcript,
+    ) -> None:
+        """R1: SDK-level exceptions (network, rate-limit) must not crash; wrap so the
+        runner can record an agent_error result instead of producing a raw traceback."""
+
+        class SimulatedAPIError(Exception):
+            pass
+
+        mock_anthropic_client.queue_raise(SimulatedAPIError("rate limit exceeded"))
+
+        with pytest.raises(EnvelopeGenerationError) as exc_info:
+            run_turn(
+                "hello",
+                state,
+                empty_transcript,
+                mock_anthropic_client,
+                system_prompt=SYSTEM_PROMPT,
+            )
+
+        assert "SimulatedAPIError" in str(exc_info.value)
+        assert isinstance(exc_info.value.__cause__, SimulatedAPIError)
+
+
+class TestExtractionFailureRetry:
+    def test_missing_tool_use_block_triggers_retry(
+        self,
+        mock_anthropic_client,
+        envelope_factory,
+        state,
+        empty_transcript,
+    ) -> None:
+        """R10: extraction failures (no tool_use block) should retry like ValidationErrors do."""
+
+        # First response has no tool_use content blocks (LLM emitted plain text).
+        class _BadResponse:
+            content = [{"type": "text", "text": "I refuse"}]
+
+        original_create = mock_anthropic_client.messages.create
+
+        call_count = {"n": 0}
+
+        def stubbed_create(**kwargs):
+            call_count["n"] += 1
+            if call_count["n"] == 1:
+                return _BadResponse()
+            return original_create(**kwargs)
+
+        mock_anthropic_client.messages.create = stubbed_create  # type: ignore[method-assign]
+        mock_anthropic_client.queue_envelope(envelope_factory(text="recovered"))
+
+        result = run_turn(
+            "hello",
+            state,
+            empty_transcript,
+            mock_anthropic_client,
+            system_prompt=SYSTEM_PROMPT,
+        )
+
+        assert result.text == "recovered"
+        assert call_count["n"] == 2
+
+    def test_non_dict_tool_input_triggers_retry(
+        self,
+        mock_anthropic_client,
+        envelope_factory,
+        state,
+        empty_transcript,
+    ) -> None:
+        """R2 / R10: tool_use with non-dict `input` is a malformed response — retry."""
+
+        class _BadResponse:
+            content = [
+                {
+                    "type": "tool_use",
+                    "id": "msg_tool_bad",
+                    "name": "emit_envelope",
+                    "input": "this should be a dict not a string",
+                }
+            ]
+
+        original_create = mock_anthropic_client.messages.create
+        call_count = {"n": 0}
+
+        def stubbed_create(**kwargs):
+            call_count["n"] += 1
+            if call_count["n"] == 1:
+                return _BadResponse()
+            return original_create(**kwargs)
+
+        mock_anthropic_client.messages.create = stubbed_create  # type: ignore[method-assign]
+        mock_anthropic_client.queue_envelope(envelope_factory(text="recovered"))
+
+        result = run_turn(
+            "hello",
+            state,
+            empty_transcript,
+            mock_anthropic_client,
+            system_prompt=SYSTEM_PROMPT,
+        )
+
+        assert result.text == "recovered"
+
+
+class TestUserMessageDeduplication:
+    def test_latest_prospect_turn_not_duplicated_in_transcript_block(
+        self,
+        mock_anthropic_client,
+        envelope_factory,
+        state,
+    ) -> None:
+        """R11: the conversation runner appends the prospect turn before calling
+        run_turn — the assembly must not echo that same text in the rendered
+        transcript and the latest_prospect_turn block simultaneously."""
+
+        transcript = [
+            Turn(role="agent", text="Hi, I'm Alex.", turn_index=0),
+            Turn(role="prospect", text="I need math help.", turn_index=1),
+        ]
+        mock_anthropic_client.queue_envelope(envelope_factory(text="ok"))
+
+        run_turn(
+            "I need math help.",  # same as the last prospect turn in transcript
+            state,
+            transcript,
+            mock_anthropic_client,
+            system_prompt=SYSTEM_PROMPT,
+        )
+
+        user_content = mock_anthropic_client.messages.calls[0]["messages"][0]["content"]
+        # The phrase appears in latest_prospect_turn but NOT in the rendered transcript.
+        assert user_content.count("I need math help.") == 1
+
+    def test_non_matching_prospect_turn_still_renders_full_transcript(
+        self,
+        mock_anthropic_client,
+        envelope_factory,
+        state,
+    ) -> None:
+        transcript = [
+            Turn(role="agent", text="Hi, I'm Alex.", turn_index=0),
+            Turn(role="prospect", text="I need math help.", turn_index=1),
+        ]
+        mock_anthropic_client.queue_envelope(envelope_factory(text="ok"))
+
+        run_turn(
+            "What grade is your student?",  # different from any transcript turn
+            state,
+            transcript,
+            mock_anthropic_client,
+            system_prompt=SYSTEM_PROMPT,
+        )
+
+        user_content = mock_anthropic_client.messages.calls[0]["messages"][0]["content"]
+        # Last prospect turn appears in the rendered transcript.
+        assert "I need math help." in user_content
+        assert "What grade is your student?" in user_content
 
 
 class TestTranscriptWindow:

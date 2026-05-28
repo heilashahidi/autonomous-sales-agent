@@ -148,6 +148,94 @@ class TestRunCommandHappyPath:
             assert {"role", "text", "turn_index"} <= turn.keys()
 
 
+class TestRunCommandEscalatedPath:
+    def test_escalated_termination_recorded_in_result_json(
+        self, tmp_path, mock_anthropic_client, envelope_factory
+    ) -> None:
+        """R6: CLI artifact tests must cover escalated termination."""
+        mock_anthropic_client.queue_envelopes(
+            [
+                envelope_factory(text="Hi."),
+                envelope_factory(
+                    text="Let me get someone.",
+                    events=[{"type": "escalate", "reason": "discount"}],
+                ),
+            ]
+        )
+        script_path = tmp_path / "p.json"
+        _write_script(script_path, ["Can I get 20% off?"])
+        output_dir = tmp_path / "runs"
+
+        exit_code = main(
+            ["run", "--prospect-script", str(script_path), "--output-dir", str(output_dir)],
+            client_factory=lambda _: mock_anthropic_client,
+        )
+
+        assert exit_code == 0
+        run_dir = next(iter(output_dir.iterdir()))
+        result = json.loads((run_dir / "result.json").read_text(encoding="utf-8"))
+        assert result["termination_reason"] == "escalated"
+        assert result["final_state"]["escalated"] is True
+
+
+class TestRunCommandProspectEndedPath:
+    def test_prospect_ended_termination_recorded_in_result_json(
+        self, tmp_path, mock_anthropic_client, envelope_factory
+    ) -> None:
+        """R6: CLI artifact tests must cover prospect_ended termination."""
+        mock_anthropic_client.queue_envelope(envelope_factory(text="Hi."))
+        script_path = tmp_path / "p.json"
+        _write_script(script_path, [])  # empty script → prospect_callback returns None immediately
+        output_dir = tmp_path / "runs"
+
+        exit_code = main(
+            ["run", "--prospect-script", str(script_path), "--output-dir", str(output_dir)],
+            client_factory=lambda _: mock_anthropic_client,
+        )
+
+        assert exit_code == 0
+        run_dir = next(iter(output_dir.iterdir()))
+        result = json.loads((run_dir / "result.json").read_text(encoding="utf-8"))
+        assert result["termination_reason"] == "prospect_ended"
+
+
+class TestRunDirCollision:
+    def test_two_runs_in_quick_succession_do_not_collide(
+        self, tmp_path, mock_anthropic_client, envelope_factory
+    ) -> None:
+        """Cross-persona finding: harness invocations in the same UTC second must
+        not crash on FileExistsError after burning LLM tokens."""
+        for _ in range(2):
+            mock_anthropic_client.queue_envelopes(
+                [
+                    envelope_factory(text="Hi."),
+                    envelope_factory(
+                        text="Booking.",
+                        events=[{"type": "book_trial"}],
+                    ),
+                ]
+            )
+
+        script_path = tmp_path / "p.json"
+        _write_script(script_path, ["yes"])
+        output_dir = tmp_path / "runs"
+
+        exit_code_1 = main(
+            ["run", "--prospect-script", str(script_path), "--output-dir", str(output_dir)],
+            client_factory=lambda _: mock_anthropic_client,
+        )
+        exit_code_2 = main(
+            ["run", "--prospect-script", str(script_path), "--output-dir", str(output_dir)],
+            client_factory=lambda _: mock_anthropic_client,
+        )
+
+        assert exit_code_1 == 0
+        assert exit_code_2 == 0
+        # Both runs produced distinct directories.
+        run_dirs = list(output_dir.iterdir())
+        assert len(run_dirs) == 2
+
+
 class TestRunCommandAgentErrorPath:
     def test_run_exits_nonzero_on_agent_error(
         self, tmp_path, mock_anthropic_client

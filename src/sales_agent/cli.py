@@ -160,11 +160,24 @@ def _load_prospect_script(path: Path) -> list[str]:
 def _make_scripted_callback(
     script: list[str],
 ) -> Callable[[list[Turn]], str | None]:
+    """Build a callback that walks ``script`` and returns ``None`` past the end.
+
+    When the script runs out, the runner treats this as ``prospect_ended`` —
+    indistinguishable from a real hangup. The exhaustion is logged at WARNING so
+    the developer can see when a scripted run terminated because the script was
+    short, not because the prospect ended naturally.
+    """
     index = 0
 
     def callback(transcript: list[Turn]) -> str | None:
         nonlocal index
         if index >= len(script):
+            logger.warning(
+                "prospect script exhausted after %d turns; runner will terminate "
+                "as prospect_ended (lengthen the script if the agent should "
+                "continue the conversation)",
+                len(script),
+            )
             return None
         text = script[index]
         index += 1

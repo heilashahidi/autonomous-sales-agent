@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from sales_agent.prompts.loader import (
     KB_PLACEHOLDER,
     normalize,
@@ -72,6 +74,54 @@ class TestNormalizedPromptAndKB:
         template2, kb2 = normalized_prompt_and_kb()
         assert template1 == template2
         assert kb1 == kb2
+
+
+class TestAssemblerErrorPaths:
+    """R5: surface clear errors when source files are missing or malformed."""
+
+    def test_missing_placeholder_raises_value_error(self, monkeypatch, tmp_path) -> None:
+        from sales_agent.prompts import loader
+
+        bad_template = tmp_path / "bad_template.md"
+        bad_template.write_text("system prompt with no placeholder\n", encoding="utf-8")
+        kb_file = tmp_path / "kb.md"
+        kb_file.write_text("kb content\n", encoding="utf-8")
+
+        monkeypatch.setattr(loader, "_TEMPLATE_PATH", bad_template)
+        monkeypatch.setattr(loader, "_KB_PATH", kb_file)
+
+        with pytest.raises(ValueError, match="placeholder"):
+            loader.assemble_system_prompt()
+
+    def test_missing_template_file_raises_file_not_found(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        from sales_agent.prompts import loader
+
+        kb_file = tmp_path / "kb.md"
+        kb_file.write_text("kb content\n", encoding="utf-8")
+
+        monkeypatch.setattr(
+            loader, "_TEMPLATE_PATH", tmp_path / "does_not_exist.md"
+        )
+        monkeypatch.setattr(loader, "_KB_PATH", kb_file)
+
+        with pytest.raises(FileNotFoundError):
+            loader.assemble_system_prompt()
+
+    def test_missing_kb_file_raises_file_not_found(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        from sales_agent.prompts import loader
+
+        template = tmp_path / "template.md"
+        template.write_text("prefix\n{{ KB_CONTENT }}\nsuffix\n", encoding="utf-8")
+
+        monkeypatch.setattr(loader, "_TEMPLATE_PATH", template)
+        monkeypatch.setattr(loader, "_KB_PATH", tmp_path / "missing_kb.md")
+
+        with pytest.raises(FileNotFoundError):
+            loader.assemble_system_prompt()
 
 
 class TestNormalize:

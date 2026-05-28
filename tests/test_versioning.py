@@ -75,3 +75,41 @@ class TestComputeVersionFromText:
         a = compute_version_from_text("X", "Y")
         b = compute_version_from_text("Y", "X")
         assert a != b
+
+
+class TestMissingSourceFiles:
+    """R7: compute_agent_version must surface a clear error when source files are missing."""
+
+    def test_missing_template_file_raises_file_not_found(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        import pytest
+
+        from sales_agent.prompts import loader
+
+        kb_file = tmp_path / "kb.md"
+        kb_file.write_text("kb content\n", encoding="utf-8")
+
+        monkeypatch.setattr(
+            loader, "_TEMPLATE_PATH", tmp_path / "does_not_exist.md"
+        )
+        monkeypatch.setattr(loader, "_KB_PATH", kb_file)
+
+        with pytest.raises(FileNotFoundError):
+            compute_agent_version()
+
+    def test_missing_kb_file_raises_file_not_found(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        import pytest
+
+        from sales_agent.prompts import loader
+
+        template = tmp_path / "template.md"
+        template.write_text("hello\n{{ KB_CONTENT }}\n", encoding="utf-8")
+
+        monkeypatch.setattr(loader, "_TEMPLATE_PATH", template)
+        monkeypatch.setattr(loader, "_KB_PATH", tmp_path / "missing_kb.md")
+
+        with pytest.raises(FileNotFoundError):
+            compute_agent_version()

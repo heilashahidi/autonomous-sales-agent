@@ -15,7 +15,7 @@ from typing import Callable, Literal
 from sales_agent.client import AnthropicClient
 from sales_agent.contracts.envelope import Envelope
 from sales_agent.contracts.events import Event
-from sales_agent.contracts.state import AgentState, merge_state
+from sales_agent.contracts.state import AgentState, StateUpdates, merge_state
 from sales_agent.core.turn import (
     DEFAULT_MAX_TOKENS,
     DEFAULT_MODEL,
@@ -116,6 +116,7 @@ class ConversationRunner:
         transcript.append(Turn(role="agent", text=envelope.text, turn_index=next_turn_index))
         audit_log.extend(envelope.events)
         state = merge_state(state, envelope.state_updates)
+        state = _reconcile_state_with_terminal_events(state, envelope.events)
         next_turn_index += 1
 
         terminal = _terminal_reason_from_events(envelope.events)
@@ -174,6 +175,7 @@ class ConversationRunner:
             )
             audit_log.extend(envelope.events)
             state = merge_state(state, envelope.state_updates)
+            state = _reconcile_state_with_terminal_events(state, envelope.events)
             next_turn_index += 1
 
             terminal = _terminal_reason_from_events(envelope.events)
@@ -208,6 +210,25 @@ class ConversationRunner:
         except EnvelopeGenerationError as exc:
             logger.warning("EnvelopeGenerationError at turn_index=%d", turn_index)
             return f"EnvelopeGenerationError at turn {turn_index}: {exc}"
+
+
+def _reconcile_state_with_terminal_events(
+    state: AgentState, events: list[Event]
+) -> AgentState:
+    """Ensure state.booked / state.escalated mirror terminal events in the same turn.
+
+    The agent is supposed to emit the corresponding ``state_updates`` (booked=True
+    on book_trial, escalated=True on escalate) but may forget. This defensive
+    reconcile keeps ``final_state`` and ``termination_reason`` from diverging in
+    ``result.json``, which downstream harness scoring depends on.
+    """
+    has_book = any(e.type == "book_trial" for e in events)
+    has_escalate = any(e.type == "escalate" for e in events)
+    if has_book and not state.booked:
+        state = merge_state(state, StateUpdates(booked=True))
+    if has_escalate and not state.escalated:
+        state = merge_state(state, StateUpdates(escalated=True))
+    return state
 
 
 def _terminal_reason_from_events(events: list[Event]) -> TerminationReason | None:
