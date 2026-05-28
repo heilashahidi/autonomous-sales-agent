@@ -1,7 +1,7 @@
 ---
 title: "feat: Sales Agent v0 — All-LLM Controller with JSON Envelope Contract"
 type: feat
-status: active
+status: completed
 date: 2026-05-27
 origin: docs/brainstorms/sales-agent-v0-requirements.md
 ---
