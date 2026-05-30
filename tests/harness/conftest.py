@@ -78,6 +78,52 @@ def mock_prospect_client() -> MockProspectClient:
     return MockProspectClient()
 
 
+@dataclass
+class _DualMessagesAPI:
+    """Routes ``messages.create`` to the agent or prospect queue by tool name.
+
+    The harness CLI and orchestrator pass a single client instance for both the
+    agent (``emit_envelope``) and the prospect (``prospect_reply``) roles. This
+    mock dispatches on the forced ``tool_choice`` name so one client can serve
+    both, the way a real ``anthropic.Anthropic`` instance does.
+    """
+
+    agent_envelopes: list[dict[str, Any]] = field(default_factory=list)
+    prospect_replies: list[dict[str, Any]] = field(default_factory=list)
+    calls: list[dict[str, Any]] = field(default_factory=list)
+
+    def create(self, **kwargs: Any) -> _MockMessage:
+        self.calls.append(kwargs)
+        tool_name = kwargs["tool_choice"]["name"]
+        if tool_name == "emit_envelope":
+            payload = self.agent_envelopes.pop(0)
+        elif tool_name == "prospect_reply":
+            payload = self.prospect_replies.pop(0)
+        else:  # pragma: no cover - defensive
+            raise AssertionError(f"unexpected tool {tool_name!r}")
+        return _MockMessage(
+            content=[{"type": "tool_use", "id": "x", "name": tool_name, "input": payload}]
+        )
+
+
+@dataclass
+class MockDualClient:
+    """Single mock client serving both agent and prospect tool calls."""
+
+    messages: _DualMessagesAPI = field(default_factory=_DualMessagesAPI)
+
+    def queue_agent(self, *envelopes: dict[str, Any]) -> None:
+        self.messages.agent_envelopes.extend(envelopes)
+
+    def queue_prospect(self, *replies: dict[str, Any]) -> None:
+        self.messages.prospect_replies.extend(replies)
+
+
+@pytest.fixture
+def mock_dual_client() -> MockDualClient:
+    return MockDualClient()
+
+
 @pytest.fixture
 def prospect_reply_factory():
     def _make(
