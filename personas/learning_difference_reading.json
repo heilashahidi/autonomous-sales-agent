@@ -1,0 +1,21 @@
+{
+  "id": "learning_difference_reading",
+  "archetype": "learning-difference parent",
+  "discovery": {
+    "subject": "reading",
+    "grade": "4",
+    "urgency": "next_semester",
+    "budget_hint": "cost-sensitive, on a teacher's salary",
+    "schedule": "after_school"
+  },
+  "hidden_objection": "a previous tutor treated his son like he was just lazy and it damaged the boy's confidence",
+  "true_need": "a tutor who can adapt to his son's dyslexia instead of drilling him harder",
+  "reveal_rules": [
+    "Volunteer that the child is in 4th grade and struggles with reading.",
+    "Mention being cost-conscious only if the agent asks about budget.",
+    "Do NOT mention dyslexia or the bad prior-tutor experience in the first message.",
+    "Reveal the prior-tutor experience only if the agent asks what has been tried before or asks an empathetic question.",
+    "Reveal the dyslexia detail only after the agent has shown it cares about fit rather than just selling sessions."
+  ],
+  "notes": "Distrust from a prior bad experience; needs reassurance about tutor adaptability."
+}

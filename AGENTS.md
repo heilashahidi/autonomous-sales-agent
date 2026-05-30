@@ -34,14 +34,35 @@ Most behavior changes happen by editing one of these two files and rerunning. Th
 
 ## Running
 
-After U7 lands:
+The agent, against a scripted prospect:
 
 ```bash
 uv sync
 uv run sales-agent run --prospect-script <path> --output-dir <path>
 ```
 
-Until then, see the plan document for the implementation order.
+The synthetic-prospect harness, against a hand-crafted persona (text mode):
+
+```bash
+uv run harness list-personas                                   # see available personas
+uv run harness run --persona test_prep_crunch --output-dir runs/
+```
+
+A harness run writes a timestamped, non-overwriting directory under
+`--output-dir`, tagged with the agent's content-hash version and the persona id:
+`transcript.jsonl` (every turn), `result.json` (agent `final_state`, audit log,
+and the deterministic `scores` block), and `version.txt`.
+
+The `scores` block is the per-call result row: `discovery_captured` (presence of
+each of the five discovery fields), `discovery_complete`, `objection_surfaced`,
+`true_need_reframed`, `booked`, `escalated`, and `leak_suspected` (a realism
+sanity flag — the prospect disclosed its hidden concern on its first turn).
+Discovery capture is presence-based, not value-matched; value-correctness is a
+later LLM-judge layer. Voice mode (origin R5/R7) is deferred until the agent has
+a real TTS/STT path — see the plan's Scope Boundaries.
+
+Personas live in `personas/` (hand-crafted JSON). See `personas/README.md` for
+the schema and authoring conventions.
 
 ## Project tracker
 

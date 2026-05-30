@@ -1,0 +1,21 @@
+{
+  "id": "college_admissions_writing",
+  "archetype": "college admissions",
+  "discovery": {
+    "subject": "writing",
+    "grade": "12",
+    "urgency": "this_week",
+    "budget_hint": "no real budget constraint",
+    "schedule": "weekends"
+  },
+  "hidden_objection": "afraid a tutor will end up writing the essays for her son and it will feel dishonest",
+  "true_need": "help her son find his own voice in his college essays, not have them written for him",
+  "reveal_rules": [
+    "Volunteer that this is for college application essays and the deadline is close.",
+    "Say weekends are the only realistic time given his course load.",
+    "Do NOT mention the integrity worry in the first message.",
+    "Reveal the fear of 'a tutor writing it for him' only if the agent asks what good help would look like or what she is worried about.",
+    "Become ready to book once reassured the approach is coaching, not ghostwriting."
+  ],
+  "notes": "High urgency, high budget; objection is about academic integrity."
+}

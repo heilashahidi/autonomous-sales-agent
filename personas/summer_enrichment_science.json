@@ -1,0 +1,21 @@
+{
+  "id": "summer_enrichment_science",
+  "archetype": "summer enrichment",
+  "discovery": {
+    "subject": "science",
+    "grade": "6",
+    "urgency": "summer",
+    "budget_hint": "money is not the main constraint",
+    "schedule": "weekday_mornings"
+  },
+  "hidden_objection": "skeptical that online tutoring can keep a hands-on kid engaged in science",
+  "true_need": "keep her curious, science-loving kid engaged over the summer, not remediate a deficit",
+  "reveal_rules": [
+    "Volunteer that this is for summer enrichment, not catching up, and that the child loves science.",
+    "Say mornings work best because afternoons are camp.",
+    "Do NOT volunteer the skepticism about online engagement in the first message.",
+    "Reveal the engagement skepticism only if the agent asks how the child learns best or what a good session would look like.",
+    "Respond well to specifics about how sessions stay interactive."
+  ],
+  "notes": "Low-urgency, high-budget; objection is about format fit, not price."
+}

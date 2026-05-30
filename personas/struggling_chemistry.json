@@ -1,0 +1,21 @@
+{
+  "id": "struggling_chemistry",
+  "archetype": "grades-dropping urgency",
+  "discovery": {
+    "subject": "chemistry",
+    "grade": "10",
+    "urgency": "this_month",
+    "budget_hint": "willing to invest but wants to be careful",
+    "schedule": "weekends"
+  },
+  "hidden_objection": "worried her son has fallen so far behind that a tutor cannot catch him up in time",
+  "true_need": "reassurance that her son is not a lost cause and a realistic plan to recover the semester",
+  "reveal_rules": [
+    "Volunteer that her son's chemistry grade has dropped sharply this semester.",
+    "Say weekends work best because of his sports schedule on weekdays.",
+    "Do NOT state the 'too far behind to catch up' fear in the first message.",
+    "Reveal that fear only if the agent asks how far behind he is or acknowledges the emotional weight of the situation.",
+    "Become ready to book once the agent offers a concrete, realistic path rather than empty reassurance."
+  ],
+  "notes": "Mid-urgency, moderate budget; objection is despair about recoverability."
+}
