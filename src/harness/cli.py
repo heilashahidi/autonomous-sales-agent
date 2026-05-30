@@ -113,16 +113,25 @@ def _cmd_list_personas(args: argparse.Namespace) -> int:
     if not ids:
         print("No personas found.")
         return 1
+    had_failure = False
     for pid in ids:
         try:
             persona = load_persona(pid, personas_dir)
             print(f"{pid}\t{persona.archetype}")
         except PersonaError as exc:
-            print(f"{pid}\t(failed to load: {exc})")
-    return 0
+            print(f"{pid}\t(failed to load: {exc})", file=sys.stderr)
+            had_failure = True
+    # A corrupt persona must surface a nonzero exit so CI / scripts gating on
+    # `harness list-personas` see the library breakage.
+    return 1 if had_failure else 0
 
 
 def _cmd_run(args: argparse.Namespace, *, client_factory: ClientFactory) -> int:
+    if args.max_turns is not None and args.max_turns < 1:
+        print(
+            f"error: --max-turns must be >= 1, got {args.max_turns}", file=sys.stderr
+        )
+        return 1
     try:
         persona = load_persona(args.persona, args.personas_dir)
     except PersonaError as exc:

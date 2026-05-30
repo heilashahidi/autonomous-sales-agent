@@ -55,7 +55,9 @@ class Persona(BaseModel):
     hidden_objection: str
     true_need: str
     reveal_rules: list[str] = Field(min_length=1)
-    max_turns: int | None = None
+    # A turn cap of 0 or negative is meaningless and would make ConversationRunner
+    # raise mid-run; reject it at load time with a clear PersonaError instead.
+    max_turns: int | None = Field(default=None, gt=0)
     notes: str | None = None
 
 

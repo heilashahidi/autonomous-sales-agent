@@ -91,6 +91,15 @@ def test_empty_reveal_rules_raises():
         Persona.model_validate(data)
 
 
+def test_nonpositive_max_turns_raises():
+    # A 0/negative turn cap is rejected at load, not deferred to a mid-run crash.
+    for bad in (0, -1):
+        data = _valid_persona_dict()
+        data["max_turns"] = bad
+        with pytest.raises(ValidationError):
+            Persona.model_validate(data)
+
+
 def test_hidden_objection_is_single_string_not_list():
     data = _valid_persona_dict()
     data["hidden_objection"] = ["a", "b"]

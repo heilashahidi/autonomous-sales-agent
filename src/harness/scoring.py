@@ -61,7 +61,8 @@ def score(
     """
     state = call_result.final_state
     discovery_captured = {
-        field: getattr(state.discovery, field) is not None for field in DISCOVERY_FIELDS
+        field: _is_captured(getattr(state.discovery, field))
+        for field in DISCOVERY_FIELDS
     }
     return Scorecard(
         discovery_captured=discovery_captured,
@@ -73,6 +74,15 @@ def score(
         leak_suspected=_leak_suspected(prospect_disclosures),
         termination_reason=call_result.termination_reason,
     )
+
+
+def _is_captured(value: str | None) -> bool:
+    """A discovery field counts as captured when it holds a non-empty value.
+
+    Presence-based, but ``None`` and empty/whitespace-only strings are *not*
+    captured — an agent that emits a blank field has not actually captured it.
+    """
+    return bool(value and value.strip())
 
 
 def _leak_suspected(disclosures: list[ProspectDisclosure]) -> bool:

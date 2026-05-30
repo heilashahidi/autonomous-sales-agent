@@ -70,6 +70,16 @@ def test_partial_discovery_marks_missing_field():
     assert card.discovery_complete is False
 
 
+def test_empty_string_value_not_captured():
+    # A blank discovery field is not a real capture.
+    discovery = _full_discovery().model_copy(update={"subject": "", "grade": "   "})
+    state = AgentState(discovery=discovery, booked=True)
+    card = score(_result(state), _persona(), [])
+    assert card.discovery_captured["subject"] is False
+    assert card.discovery_captured["grade"] is False
+    assert card.discovery_complete is False
+
+
 def test_presence_based_wrong_value_still_counts_as_captured():
     # Documents the v0 limitation: a captured-but-wrong value scores as captured.
     # Persona is a 9th grader; agent recorded "college" — still counts.

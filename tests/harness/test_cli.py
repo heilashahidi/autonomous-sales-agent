@@ -158,6 +158,37 @@ def test_run_agent_error_exits_3(tmp_path, capsys):
     assert "agent_error" in capsys.readouterr().out
 
 
+def test_run_nonpositive_max_turns_clean_error(tmp_path, capsys):
+    personas_dir = tmp_path / "personas"
+    _write_persona(personas_dir)
+    rc = cli.main(
+        [
+            "run",
+            "--persona", "p1",
+            "--personas-dir", str(personas_dir),
+            "--output-dir", str(tmp_path / "runs"),
+            "--max-turns", "0",
+        ],
+        client_factory=lambda _key: _booking_client(),
+    )
+    assert rc == 1
+    assert "max-turns must be >= 1" in capsys.readouterr().err
+
+
+def test_list_personas_corrupt_persona_exits_nonzero(tmp_path, monkeypatch, capsys):
+    # A persona that lists but fails to load must surface a nonzero exit.
+    monkeypatch.setattr(cli, "list_personas", lambda d=None: ["broken"])
+
+    def _raise(pid, d=None):
+        from harness.persona import PersonaError
+
+        raise PersonaError("broken: schema violation")
+
+    monkeypatch.setattr(cli, "load_persona", _raise)
+    rc = cli.main(["list-personas"])
+    assert rc == 1
+
+
 def test_run_max_turns_override(tmp_path, capsys):
     personas_dir = tmp_path / "personas"
     _write_persona(personas_dir)
