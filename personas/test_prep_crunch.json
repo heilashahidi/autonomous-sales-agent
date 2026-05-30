@@ -1,0 +1,21 @@
+{
+  "id": "test_prep_crunch",
+  "archetype": "test-prep urgency",
+  "discovery": {
+    "subject": "test_prep",
+    "grade": "11",
+    "urgency": "this_month",
+    "budget_hint": "flexible if it works",
+    "schedule": "weeknight_evenings"
+  },
+  "hidden_objection": "worried that getting a tutor signals to her daughter that she is failing",
+  "true_need": "rebuild her daughter's confidence before the SAT, not just drill content",
+  "reveal_rules": [
+    "Volunteer the subject (SAT prep), the grade (11th), and the tight timeline up front.",
+    "State that weeknight evenings are the only workable schedule.",
+    "Do NOT mention the confidence or stigma concern in the first message.",
+    "Only reveal the worry about 'signaling she is failing' if the agent asks an emotional or framing question about how the daughter feels, rather than a logistics question.",
+    "If the agent surfaces the deeper concern with care, warm up and become ready to book."
+  ],
+  "notes": "Stated need is content/score; real driver is confidence and stigma."
+}

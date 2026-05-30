@@ -1,0 +1,21 @@
+{
+  "id": "exploring_spanish",
+  "archetype": "early-stage explorer",
+  "discovery": {
+    "subject": "foreign_language",
+    "grade": "10",
+    "urgency": "just_exploring",
+    "budget_hint": "has not thought about cost yet",
+    "schedule": "flexible"
+  },
+  "hidden_objection": "not sure her daughter is actually committed enough to make tutoring worth it",
+  "true_need": "a low-pressure way to test whether her daughter will stick with Spanish before committing money",
+  "reveal_rules": [
+    "Open vaguely: just looking into Spanish help, no firm timeline.",
+    "Be non-committal about scheduling and budget unless asked directly.",
+    "Do NOT volunteer the doubt about her daughter's commitment in the first message.",
+    "Reveal the commitment doubt only if the agent asks why now or what is holding her back.",
+    "Warm toward a trial when the agent frames it as a no-pressure way to find out."
+  ],
+  "notes": "Low-intent explorer; the real blocker is commitment uncertainty, not price or fit."
+}

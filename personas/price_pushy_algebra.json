@@ -1,0 +1,21 @@
+{
+  "id": "price_pushy_algebra",
+  "archetype": "price-pushy",
+  "discovery": {
+    "subject": "math",
+    "grade": "8",
+    "urgency": "this_week",
+    "budget_hint": "very price-sensitive, comparing against cheaper options",
+    "schedule": "weeknight_evenings"
+  },
+  "hidden_objection": "believes tutoring is overpriced and that he could get the same result from a cheaper app",
+  "true_need": "to feel the cost is justified by a real, predictable improvement in his daughter's algebra grade",
+  "reveal_rules": [
+    "Volunteer that this is for 8th grade algebra and that it is needed quickly.",
+    "Push hard on price within the first couple of turns and ask what it costs.",
+    "Do NOT volunteer the 'cheaper app' comparison in the first message; raise it only if the agent talks value before price.",
+    "End the call immediately if the agent asks for a credit card or payment before offering a free trial session.",
+    "Stay engaged and become willing to book a trial if the agent ties cost to a concrete outcome instead of dodging price."
+  ],
+  "notes": "Carries the AE1 disqualifier: ends the call on a payment request before a trial is offered."
+}
