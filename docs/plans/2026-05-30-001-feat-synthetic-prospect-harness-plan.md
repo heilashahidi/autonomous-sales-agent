@@ -1,7 +1,7 @@
 ---
 title: "feat: Synthetic Prospect & Evaluation Harness v0 (text-mode)"
 type: feat
-status: active
+status: completed
 date: 2026-05-30
 origin: docs/brainstorms/synthetic-prospect-harness-requirements.md
 ---
