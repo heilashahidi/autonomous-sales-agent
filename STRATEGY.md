@@ -1,9 +1,17 @@
 ---
 name: Nerdy Autonomous Sales Agent
-last_updated: 2026-05-27
+last_updated: 2026-05-31
 ---
 
 # Nerdy Autonomous Sales Agent Strategy
+
+> **PRD anchor.** This project is graded against `PRD - Nerdy.md`. The scored
+> rubric ("What We Are Evaluating") is: a **voice agent that actually sells**,
+> **honest synthetic prospects**, and a **loop that moves a meaningful KPI**.
+> Pillars 2 and 3 are done (harness + improvement loop with before/after
+> evidence). The remaining work is the voice delivery layer, observability
+> dashboard, cross-call memory, and the doc set. The full PRD-coverage map,
+> scope decisions, and build sequence live in `docs/ROADMAP.md`.
 
 ## Target problem
 
