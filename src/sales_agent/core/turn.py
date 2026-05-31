@@ -1,10 +1,11 @@
-"""Single-turn agent execution: one LLM call, validated envelope out.
+"""Single-turn agent execution: one structured LLM call, validated envelope out.
 
-The LLM-binding pattern is Anthropic *tool use with forced tool_choice*, not
-``response_format``. The agent is given exactly one tool (``emit_envelope``) whose
-``input_schema`` is the cleaned Envelope schema, and ``tool_choice`` forces the
-model to call it. This is the production-grade path for guaranteed structured
-output on Claude Sonnet 4.6 (resolves the P1 finding flagged during doc review).
+The LLM binding is a LangChain structured-output runnable (see
+``sales_agent.providers.chat.build_structured_model``) bound to the ``Envelope``
+schema via tool-calling. The runnable is injected, so this module is
+provider-agnostic (OpenAI or Anthropic) and trivially testable with a fake
+runnable. Validation failures retry with a correction message; exhaustion raises
+``EnvelopeGenerationError``, which the runner turns into an ``agent_error`` artifact.
 """
 
 from __future__ import annotations
@@ -12,19 +13,25 @@ from __future__ import annotations
 import logging
 from typing import Any, Literal
 
+from langchain_core.exceptions import OutputParserException
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from langchain_core.runnables import Runnable
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from sales_agent.client import AnthropicClient
-from sales_agent.contracts.envelope import Envelope, envelope_tool_input_schema
+from sales_agent.contracts.envelope import Envelope
 from sales_agent.contracts.state import AgentState
 
 logger = logging.getLogger(__name__)
 
 
-DEFAULT_MODEL = "claude-sonnet-4-6"
+# Informational defaults; the actual model/provider is chosen where the runnable
+# is built (CLI / harness). Kept for callers that surface a default in help text.
+DEFAULT_MODEL = "gpt-4o"
 DEFAULT_MAX_TOKENS = 4096
-TOOL_NAME = "emit_envelope"
 MAX_VALIDATION_RETRIES = 2
+
+# A runnable that maps a list of chat messages to a validated Envelope.
+EnvelopeModel = Runnable[list[BaseMessage], Envelope]
 
 
 class Turn(BaseModel):
@@ -57,11 +64,9 @@ def run_turn(
     prospect_turn: str | None,
     state: AgentState,
     transcript: list[Turn],
-    client: AnthropicClient,
+    model: EnvelopeModel,
     *,
     system_prompt: str,
-    model: str = DEFAULT_MODEL,
-    max_tokens: int = DEFAULT_MAX_TOKENS,
     transcript_window: int = 20,
 ) -> Envelope:
     """Execute one agent turn.
@@ -70,70 +75,59 @@ def run_turn(
         prospect_turn: The prospect's latest utterance, or None for the greeting turn.
         state: Current agent state (post-merge of all prior turns).
         transcript: Running transcript of all prior turns.
-        client: Anthropic client (real or mock).
+        model: Injected LangChain structured-output runnable bound to ``Envelope``.
         system_prompt: Assembled system prompt from prompts.loader.
-        model: Anthropic model identifier.
-        max_tokens: Maximum response tokens.
         transcript_window: Keep at most this many recent turns in the user message
-            (older turns are truncated; a marker line preserves count). The greeting
-            and most recent turns are always preserved.
+            (older turns are truncated; a marker line preserves count).
 
     Returns:
         Validated ``Envelope``.
 
     Raises:
-        EnvelopeGenerationError: when the LLM produces schema-violating output
-            after ``MAX_VALIDATION_RETRIES`` attempts.
+        EnvelopeGenerationError: when the model produces schema-violating output
+            after ``MAX_VALIDATION_RETRIES`` attempts, or the provider call fails.
     """
     user_message = _assemble_user_message(prospect_turn, state, transcript, transcript_window)
-    tool_spec = _envelope_tool_spec()
-
-    messages: list[dict[str, Any]] = [{"role": "user", "content": user_message}]
+    messages: list[BaseMessage] = [
+        SystemMessage(content=system_prompt),
+        HumanMessage(content=user_message),
+    ]
     last_error: ValidationError | None = None
 
     for attempt in range(MAX_VALIDATION_RETRIES + 1):
-        # SDK-level failures (network, rate limit, anthropic.APIError) are
-        # terminal — wrap in EnvelopeGenerationError so the runner can write
-        # an agent_error artifact instead of crashing with a raw traceback.
+        # Provider/network failures are terminal — wrap so the runner writes an
+        # agent_error artifact instead of crashing with a raw traceback. Parse and
+        # schema-validation failures are retryable (the model can self-correct).
         try:
-            response = client.messages.create(
-                model=model,
-                max_tokens=max_tokens,
-                system=system_prompt,
-                messages=messages,
-                tools=[tool_spec],
-                tool_choice={"type": "tool", "name": TOOL_NAME},
+            envelope = model.invoke(messages)
+        except (ValidationError, OutputParserException) as err:
+            last_error = err if isinstance(err, ValidationError) else last_error
+            logger.warning(
+                "run_turn: structured-output failure on attempt %d/%d: %s",
+                attempt + 1,
+                MAX_VALIDATION_RETRIES + 1,
+                err,
             )
-        except Exception as sdk_exc:
+            messages = _append_retry_addendum(messages, err)
+            continue
+        except Exception as call_exc:  # provider/SDK/network error — terminal
             raise EnvelopeGenerationError(
-                f"Anthropic API call failed: {type(sdk_exc).__name__}: {sdk_exc}"
-            ) from sdk_exc
+                f"Model call failed: {type(call_exc).__name__}: {call_exc}"
+            ) from call_exc
 
-        # Both extraction failures (malformed tool_use block) and schema
-        # violations are retryable — the addendum surfaces the error so the
-        # LLM can correct itself on the next attempt.
-        try:
-            raw_input = _extract_tool_input(response)
-            envelope = Envelope.model_validate(raw_input)
-            logger.info("run_turn: validated envelope on attempt %d", attempt + 1)
-            return envelope
-        except ValidationError as err:
-            last_error = err
+        # ``with_structured_output`` returns ``None`` if the model declines to call
+        # the tool — treat as a retryable empty result rather than returning None.
+        if envelope is None:
             logger.warning(
-                "run_turn: schema-violation on attempt %d/%d: %s",
+                "run_turn: model returned no structured output on attempt %d/%d",
                 attempt + 1,
                 MAX_VALIDATION_RETRIES + 1,
-                err,
             )
-            messages = _append_retry_addendum(messages, raw_input, err)
-        except EnvelopeGenerationError as err:
-            logger.warning(
-                "run_turn: tool-use extraction failed on attempt %d/%d: %s",
-                attempt + 1,
-                MAX_VALIDATION_RETRIES + 1,
-                err,
-            )
-            messages = _append_retry_addendum(messages, None, err)
+            messages = _append_retry_addendum(messages, "model returned no envelope")
+            continue
+
+        logger.info("run_turn: validated envelope on attempt %d", attempt + 1)
+        return envelope
 
     raise EnvelopeGenerationError(
         f"LLM failed to produce a schema-valid envelope after "
@@ -177,7 +171,7 @@ def _assemble_user_message(
         f"<transcript>\n{transcript_block}\n</transcript>\n\n"
         "Prospect just said:\n"
         f"<latest_prospect_turn>\n{latest_block}\n</latest_prospect_turn>\n\n"
-        "Emit the envelope for your next turn using the emit_envelope tool."
+        "Emit the envelope for your next turn."
     )
 
 
@@ -198,67 +192,22 @@ def _render_transcript(transcript: list[Turn], window: int) -> str:
     return "\n".join(lines)
 
 
-def _envelope_tool_spec() -> dict[str, Any]:
-    return {
-        "name": TOOL_NAME,
-        "description": (
-            "Emit the agent's per-turn envelope. Always call this tool exactly "
-            "once per turn — never reply with prose outside the tool call."
-        ),
-        "input_schema": envelope_tool_input_schema(),
-    }
-
-
-def _extract_tool_input(response: Any) -> dict[str, Any]:
-    """Pull the ``input`` dict out of the response's tool_use block."""
-    content = getattr(response, "content", None)
-    if not content:
-        raise EnvelopeGenerationError(
-            "Response has no content blocks; expected a tool_use block"
-        )
-    for block in content:
-        block_type = _get(block, "type")
-        if block_type == "tool_use" and _get(block, "name") == TOOL_NAME:
-            tool_input = _get(block, "input")
-            if not isinstance(tool_input, dict):
-                raise EnvelopeGenerationError(
-                    f"tool_use input is not a dict: {tool_input!r}"
-                )
-            return tool_input
-    raise EnvelopeGenerationError(
-        f"No tool_use block named {TOOL_NAME!r} in response content"
-    )
-
-
 def _append_retry_addendum(
-    messages: list[dict[str, Any]],
-    last_raw_input: dict[str, Any] | None,
-    error: ValidationError | EnvelopeGenerationError,
-) -> list[dict[str, Any]]:
-    """Add an assistant + user pair that surfaces the error to the LLM for retry."""
-    addendum_user = (
-        "Your previous response could not be processed. The reason is below. "
-        "Re-emit a valid envelope using the emit_envelope tool. Do not add "
-        "narration; just call the tool again with valid input.\n\n"
-        f"Error:\n{error}"
-    )
+    messages: list[BaseMessage],
+    error: Any,
+) -> list[BaseMessage]:
+    """Add an assistant + user pair that surfaces the error to the model for retry."""
     new_messages = list(messages)
     new_messages.append(
-        {
-            "role": "assistant",
-            "content": (
-                f"[previous attempt produced invalid envelope: {last_raw_input!r}]"
-                if last_raw_input is not None
-                else "[previous attempt produced no parsable envelope]"
-            ),
-        }
+        AIMessage(content="[previous attempt produced an invalid or empty envelope]")
     )
-    new_messages.append({"role": "user", "content": addendum_user})
+    new_messages.append(
+        HumanMessage(
+            content=(
+                "Your previous response could not be processed. The reason is below. "
+                "Emit a valid envelope. Do not add narration.\n\n"
+                f"Error:\n{error}"
+            )
+        )
+    )
     return new_messages
-
-
-def _get(obj: Any, key: str) -> Any:
-    """Mock objects use attribute access; real SDK objects use both — handle either."""
-    if isinstance(obj, dict):
-        return obj.get(key)
-    return getattr(obj, key, None)

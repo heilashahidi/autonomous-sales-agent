@@ -1,4 +1,4 @@
-"""End-to-end smoke: the full two-LLM loop with both LLMs mocked (U7).
+"""End-to-end smoke: the full two-LLM loop with both models faked (U7).
 
 Exercises persona -> prospect callback -> real ConversationRunner -> scorer ->
 artifacts, asserting on the on-disk output. No real LLM calls (mirrors the
@@ -9,7 +9,6 @@ step (see personas/README.md).
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 from harness.persona import DiscoveryGroundTruth, Persona
 from harness.runner import run_synthetic_call
@@ -51,51 +50,57 @@ def _reply(utterance, **kw):
     return base
 
 
-def test_full_loop_books_end_to_end(tmp_path, mock_dual_client):
+def test_full_loop_books_end_to_end(tmp_path, agent_model, prospect_model):
     # A realistic multi-turn discovery-then-book conversation.
-    mock_dual_client.queue_agent(
-        _envelope("Hi, thanks for calling Nerdy! How can I help?"),
-        _envelope(
-            "Math for your 9th grader — got it. When are you hoping to start?",
-            events=[{"type": "discovery_question_asked", "field": "urgency"}],
-            state_updates={"discovery": {"subject": "math", "grade": "9"}},
-        ),
-        _envelope(
-            "This month, weeknights. How does she feel about the material?",
-            events=[{"type": "discovery_question_asked", "field": "schedule"}],
-            state_updates={
-                "discovery": {
-                    "urgency": "this_month",
-                    "schedule": "weeknights",
-                    "budget_hint": "flexible",
-                }
-            },
-        ),
-        _envelope(
-            "That confidence piece matters. Want to book a trial?",
-            events=[{"type": "true_need_reframed", "reframe_summary": "confidence"},
+    agent_model.queue_results(
+        [
+            _envelope("Hi, thanks for calling Nerdy! How can I help?"),
+            _envelope(
+                "Math for your 9th grader — got it. When are you hoping to start?",
+                events=[{"type": "discovery_question_asked", "field": "urgency"}],
+                state_updates={"discovery": {"subject": "math", "grade": "9"}},
+            ),
+            _envelope(
+                "This month, weeknights. How does she feel about the material?",
+                events=[{"type": "discovery_question_asked", "field": "schedule"}],
+                state_updates={
+                    "discovery": {
+                        "urgency": "this_month",
+                        "schedule": "weeknights",
+                        "budget_hint": "flexible",
+                    }
+                },
+            ),
+            _envelope(
+                "That confidence piece matters. Want to book a trial?",
+                events=[
+                    {"type": "true_need_reframed", "reframe_summary": "confidence"},
                     {"type": "objection_surfaced", "objection_summary": "stigma"},
-                    {"type": "pivot_to_close"}],
-            state_updates={"objection_surfaced": True, "true_need_reframed": True},
-        ),
-        _envelope(
-            "Wonderful, you're booked!",
-            events=[{"type": "book_trial"}],
-            state_updates={"booked": True},
-        ),
+                    {"type": "pivot_to_close"},
+                ],
+                state_updates={"objection_surfaced": True, "true_need_reframed": True},
+            ),
+            _envelope(
+                "Wonderful, you're booked!",
+                events=[{"type": "book_trial"}],
+                state_updates={"booked": True},
+            ),
+        ]
     )
-    mock_dual_client.queue_prospect(
-        _reply("Hi, I need math help for my daughter, she's in 9th grade."),
-        _reply("This month if we can, weeknights work. Budget's flexible."),
-        _reply("Honestly I worry she thinks she's failing.", disclosed_objection=True),
-        _reply("Yes, let's book the trial."),
+    prospect_model.queue_results(
+        [
+            _reply("Hi, I need math help for my daughter, she's in 9th grade."),
+            _reply("This month if we can, weeknights work. Budget's flexible."),
+            _reply("Honestly I worry she thinks she's failing.", disclosed_objection=True),
+            _reply("Yes, let's book the trial."),
+        ]
     )
 
     outcome = run_synthetic_call(
         _persona(),
         tmp_path,
-        agent_client=mock_dual_client,
-        prospect_client=mock_dual_client,
+        agent_model=agent_model,
+        prospect_model=prospect_model,
     )
 
     assert outcome.call_result.termination_reason == "booked"
@@ -123,23 +128,23 @@ def test_full_loop_books_end_to_end(tmp_path, mock_dual_client):
     assert turns[1]["role"] == "prospect"
 
 
-def test_full_loop_prospect_ends_call_end_to_end(tmp_path, mock_dual_client):
-    mock_dual_client.queue_agent(
-        _envelope("Hi! Before anything, can I get a credit card on file?"),
+def test_full_loop_prospect_ends_call_end_to_end(tmp_path, agent_model, prospect_model):
+    agent_model.queue_result(
+        _envelope("Hi! Before anything, can I get a credit card on file?")
     )
-    mock_dual_client.queue_prospect(
+    prospect_model.queue_result(
         _reply(
             "No way, not before a trial. Goodbye.",
             end_call=True,
             end_reason="asked for card before trial",
-        ),
+        )
     )
 
     outcome = run_synthetic_call(
         _persona(),
         tmp_path,
-        agent_client=mock_dual_client,
-        prospect_client=mock_dual_client,
+        agent_model=agent_model,
+        prospect_model=prospect_model,
     )
 
     assert outcome.call_result.termination_reason == "prospect_ended"

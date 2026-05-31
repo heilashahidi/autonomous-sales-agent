@@ -31,11 +31,11 @@ def _persona(max_turns: int | None = None) -> Persona:
 
 def _queue_booking_conversation(agent_client, prospect_client, envelope_factory, prospect_reply_factory):
     # Greeting (non-terminal).
-    agent_client.queue_envelope(envelope_factory(text="Hi, thanks for calling Nerdy!"))
+    agent_client.queue_result(envelope_factory(text="Hi, thanks for calling Nerdy!"))
     # Prospect opener.
-    prospect_client.queue_reply(prospect_reply_factory(utterance="Hi, I need math help."))
+    prospect_client.queue_result(prospect_reply_factory(utterance="Hi, I need math help."))
     # Agent captures all discovery + flags.
-    agent_client.queue_envelope(
+    agent_client.queue_result(
         envelope_factory(
             text="Got it — let me ask a few things.",
             events=[{"type": "pivot_to_close"}],
@@ -53,9 +53,9 @@ def _queue_booking_conversation(agent_client, prospect_client, envelope_factory,
         )
     )
     # Prospect agrees.
-    prospect_client.queue_reply(prospect_reply_factory(utterance="Yes, let's book it."))
+    prospect_client.queue_result(prospect_reply_factory(utterance="Yes, let's book it."))
     # Agent books (terminal).
-    agent_client.queue_envelope(
+    agent_client.queue_result(
         envelope_factory(
             text="Booked!",
             events=[{"type": "book_trial"}],
@@ -65,16 +65,16 @@ def _queue_booking_conversation(agent_client, prospect_client, envelope_factory,
 
 
 def test_happy_path_books_and_writes_artifacts(
-    tmp_path, mock_anthropic_client, mock_prospect_client, envelope_factory, prospect_reply_factory
+    tmp_path, agent_model, prospect_model, envelope_factory, prospect_reply_factory
 ):
     _queue_booking_conversation(
-        mock_anthropic_client, mock_prospect_client, envelope_factory, prospect_reply_factory
+        agent_model, prospect_model, envelope_factory, prospect_reply_factory
     )
     outcome = run_synthetic_call(
         _persona(),
         tmp_path,
-        agent_client=mock_anthropic_client,
-        prospect_client=mock_prospect_client,
+        agent_model=agent_model,
+        prospect_model=prospect_model,
     )
     assert outcome.call_result.termination_reason == "booked"
     assert outcome.scorecard.booked is True
@@ -95,16 +95,16 @@ def test_happy_path_books_and_writes_artifacts(
 
 
 def test_run_dir_name_contains_version_and_persona(
-    tmp_path, mock_anthropic_client, mock_prospect_client, envelope_factory, prospect_reply_factory
+    tmp_path, agent_model, prospect_model, envelope_factory, prospect_reply_factory
 ):
     _queue_booking_conversation(
-        mock_anthropic_client, mock_prospect_client, envelope_factory, prospect_reply_factory
+        agent_model, prospect_model, envelope_factory, prospect_reply_factory
     )
     outcome = run_synthetic_call(
         _persona(),
         tmp_path,
-        agent_client=mock_anthropic_client,
-        prospect_client=mock_prospect_client,
+        agent_model=agent_model,
+        prospect_model=prospect_model,
     )
     name = outcome.run_dir.name
     assert outcome.version in name
@@ -112,16 +112,16 @@ def test_run_dir_name_contains_version_and_persona(
 
 
 def test_transcript_is_one_turn_per_line(
-    tmp_path, mock_anthropic_client, mock_prospect_client, envelope_factory, prospect_reply_factory
+    tmp_path, agent_model, prospect_model, envelope_factory, prospect_reply_factory
 ):
     _queue_booking_conversation(
-        mock_anthropic_client, mock_prospect_client, envelope_factory, prospect_reply_factory
+        agent_model, prospect_model, envelope_factory, prospect_reply_factory
     )
     outcome = run_synthetic_call(
         _persona(),
         tmp_path,
-        agent_client=mock_anthropic_client,
-        prospect_client=mock_prospect_client,
+        agent_model=agent_model,
+        prospect_model=prospect_model,
     )
     lines = (outcome.run_dir / "transcript.jsonl").read_text().splitlines()
     parsed = [json.loads(line) for line in lines]
@@ -130,11 +130,11 @@ def test_transcript_is_one_turn_per_line(
 
 
 def test_ae1_prospect_ends_call_on_disqualifier(
-    tmp_path, mock_anthropic_client, mock_prospect_client, envelope_factory, prospect_reply_factory
+    tmp_path, agent_model, prospect_model, envelope_factory, prospect_reply_factory
 ):
     # Agent greeting, then prospect ends the call (reveal-rule disqualifier).
-    mock_anthropic_client.queue_envelope(envelope_factory(text="Can I get your card first?"))
-    mock_prospect_client.queue_reply(
+    agent_model.queue_result(envelope_factory(text="Can I get your card first?"))
+    prospect_model.queue_result(
         prospect_reply_factory(
             utterance="No — I'm not giving my card before a trial. Goodbye.",
             end_call=True,
@@ -144,8 +144,8 @@ def test_ae1_prospect_ends_call_on_disqualifier(
     outcome = run_synthetic_call(
         _persona(),
         tmp_path,
-        agent_client=mock_anthropic_client,
-        prospect_client=mock_prospect_client,
+        agent_model=agent_model,
+        prospect_model=prospect_model,
     )
     assert outcome.call_result.termination_reason == "prospect_ended"
     assert outcome.scorecard.booked is False
@@ -154,16 +154,16 @@ def test_ae1_prospect_ends_call_on_disqualifier(
 
 
 def test_prospect_failure_records_agent_error(
-    tmp_path, mock_anthropic_client, mock_prospect_client, envelope_factory
+    tmp_path, agent_model, prospect_model, envelope_factory
 ):
     # Greeting succeeds, then the prospect LLM call fails.
-    mock_anthropic_client.queue_envelope(envelope_factory(text="Hi!"))
-    mock_prospect_client.queue_raise(RuntimeError("prospect network down"))
+    agent_model.queue_result(envelope_factory(text="Hi!"))
+    prospect_model.queue_raise(RuntimeError("prospect network down"))
     outcome = run_synthetic_call(
         _persona(),
         tmp_path,
-        agent_client=mock_anthropic_client,
-        prospect_client=mock_prospect_client,
+        agent_model=agent_model,
+        prospect_model=prospect_model,
     )
     assert outcome.call_result.termination_reason == "agent_error"
     assert outcome.call_result.error is not None
@@ -173,7 +173,7 @@ def test_prospect_failure_records_agent_error(
 
 
 def test_two_versions_produce_distinct_dirs(
-    tmp_path, monkeypatch, mock_anthropic_client, mock_prospect_client, envelope_factory, prospect_reply_factory
+    tmp_path, monkeypatch, agent_model, prospect_model, envelope_factory, prospect_reply_factory
 ):
     # Origin AE3 / R10 / R11: two agent versions -> two distinct run dirs.
     def run_once(version_full: str) -> Path:
@@ -182,13 +182,13 @@ def test_two_versions_produce_distinct_dirs(
             lambda full=False: version_full if full else version_full[:12],
         )
         _queue_booking_conversation(
-            mock_anthropic_client, mock_prospect_client, envelope_factory, prospect_reply_factory
+            agent_model, prospect_model, envelope_factory, prospect_reply_factory
         )
         return run_synthetic_call(
             _persona(),
             tmp_path,
-            agent_client=mock_anthropic_client,
-            prospect_client=mock_prospect_client,
+            agent_model=agent_model,
+            prospect_model=prospect_model,
         ).run_dir
 
     dir_a = run_once("a" * 64)
@@ -207,15 +207,15 @@ def test_resolve_max_turns_precedence():
 
 
 def test_max_turns_override_threaded_to_runner(
-    tmp_path, mock_anthropic_client, mock_prospect_client, envelope_factory
+    tmp_path, agent_model, prospect_model, envelope_factory
 ):
     # max_turns=1: after the greeting (turn 0), next_turn_index=1 >= 1 -> max_turns.
-    mock_anthropic_client.queue_envelope(envelope_factory(text="Hi!"))
+    agent_model.queue_result(envelope_factory(text="Hi!"))
     outcome = run_synthetic_call(
         _persona(),
         tmp_path,
-        agent_client=mock_anthropic_client,
-        prospect_client=mock_prospect_client,
+        agent_model=agent_model,
+        prospect_model=prospect_model,
         max_turns=1,
     )
     assert outcome.call_result.termination_reason == "max_turns"

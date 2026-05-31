@@ -12,14 +12,12 @@ import logging
 from dataclasses import dataclass, field
 from typing import Callable, Literal
 
-from sales_agent.client import AnthropicClient
 from sales_agent.contracts.envelope import Envelope
 from sales_agent.contracts.events import Event
 from sales_agent.contracts.state import AgentState, StateUpdates, merge_state
 from sales_agent.core.turn import (
-    DEFAULT_MAX_TOKENS,
-    DEFAULT_MODEL,
     EnvelopeGenerationError,
+    EnvelopeModel,
     Turn,
     run_turn,
 )
@@ -82,19 +80,15 @@ class ConversationRunner:
         self,
         prospect_callback: ProspectCallback,
         system_prompt: str,
-        client: AnthropicClient,
+        model: EnvelopeModel,
         max_turns: int = DEFAULT_MAX_TURNS,
-        model: str = DEFAULT_MODEL,
-        max_tokens: int = DEFAULT_MAX_TOKENS,
     ) -> None:
         if max_turns < 1:
             raise ValueError(f"max_turns must be >= 1, got {max_turns}")
         self.prospect_callback = prospect_callback
         self.system_prompt = system_prompt
-        self.client = client
-        self.max_turns = max_turns
         self.model = model
-        self.max_tokens = max_tokens
+        self.max_turns = max_turns
 
     def run(self) -> CallResult:
         state = AgentState()
@@ -202,10 +196,8 @@ class ConversationRunner:
                 prospect_turn,
                 state,
                 transcript,
-                self.client,
+                self.model,
                 system_prompt=self.system_prompt,
-                model=self.model,
-                max_tokens=self.max_tokens,
             )
         except EnvelopeGenerationError as exc:
             logger.warning("EnvelopeGenerationError at turn_index=%d", turn_index)

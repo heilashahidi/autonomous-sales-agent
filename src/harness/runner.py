@@ -19,14 +19,14 @@ from pathlib import Path
 from typing import Any
 
 from harness.persona import Persona
-from harness.prospect import build_prospect_callback
+from harness.prospect import ProspectModel, build_prospect_callback
 from harness.scoring import Scorecard, score
-from sales_agent.client import AnthropicClient
 from sales_agent.core.conversation import (
     DEFAULT_MAX_TURNS,
     CallResult,
     ConversationRunner,
 )
+from sales_agent.core.turn import EnvelopeModel
 from sales_agent.prompts.loader import assemble_system_prompt
 from sales_agent.versioning import compute_agent_version
 
@@ -47,8 +47,8 @@ def run_synthetic_call(
     persona: Persona,
     output_dir: Path,
     *,
-    agent_client: AnthropicClient,
-    prospect_client: AnthropicClient,
+    agent_model: EnvelopeModel,
+    prospect_model: ProspectModel,
     max_turns: int | None = None,
 ) -> RunOutcome:
     """Run one synthetic call and write its artifacts.
@@ -56,9 +56,10 @@ def run_synthetic_call(
     Args:
         persona: The persona to play.
         output_dir: Directory under which a timestamped run dir is created.
-        agent_client: Anthropic client driving the sales agent (system under test).
-        prospect_client: Anthropic client driving the synthetic prospect. May be
-            the same instance as ``agent_client``.
+        agent_model: Structured-output runnable driving the sales agent (system
+            under test), bound to ``Envelope``.
+        prospect_model: Structured-output runnable driving the synthetic prospect,
+            bound to ``ProspectReply``. May share a chat model with ``agent_model``.
         max_turns: Explicit cap; overrides the persona's ``max_turns``, which in
             turn overrides the agent default.
     """
@@ -67,13 +68,13 @@ def run_synthetic_call(
     version_full = compute_agent_version(full=True)
     version = version_full[:12]
 
-    prospect = build_prospect_callback(persona, prospect_client)
+    prospect = build_prospect_callback(persona, prospect_model)
     effective_max_turns = _resolve_max_turns(max_turns, persona)
 
     runner = ConversationRunner(
         prospect_callback=prospect,
         system_prompt=assemble_system_prompt(),
-        client=agent_client,
+        model=agent_model,
         max_turns=effective_max_turns,
     )
     call_result = runner.run()

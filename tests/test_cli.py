@@ -27,10 +27,10 @@ class TestVersionCommand:
 
 class TestRunCommandHappyPath:
     def test_booking_run_writes_artifacts(
-        self, tmp_path, mock_anthropic_client, envelope_factory
+        self, tmp_path, agent_model, envelope_factory
     ) -> None:
         # Three-envelope booking sequence.
-        mock_anthropic_client.queue_envelopes(
+        agent_model.queue_results(
             [
                 envelope_factory(text="Hi, I'm Alex."),
                 envelope_factory(
@@ -57,7 +57,7 @@ class TestRunCommandHappyPath:
                 "--output-dir",
                 str(output_dir),
             ],
-            client_factory=lambda _api_key: mock_anthropic_client,
+            model_factory=lambda _args: agent_model,
         )
 
         assert exit_code == 0
@@ -71,9 +71,9 @@ class TestRunCommandHappyPath:
         assert (run_dir / "version.txt").exists()
 
     def test_result_json_has_expected_shape(
-        self, tmp_path, mock_anthropic_client, envelope_factory
+        self, tmp_path, agent_model, envelope_factory
     ) -> None:
-        mock_anthropic_client.queue_envelopes(
+        agent_model.queue_results(
             [
                 envelope_factory(text="Hi."),
                 envelope_factory(
@@ -95,7 +95,7 @@ class TestRunCommandHappyPath:
                 "--output-dir",
                 str(output_dir),
             ],
-            client_factory=lambda _: mock_anthropic_client,
+            model_factory=lambda _args: agent_model,
         )
 
         run_dir = next(iter(output_dir.iterdir()))
@@ -117,9 +117,9 @@ class TestRunCommandHappyPath:
         assert any(event["type"] == "book_trial" for event in result["audit_log"])
 
     def test_transcript_jsonl_has_one_turn_per_line(
-        self, tmp_path, mock_anthropic_client, envelope_factory
+        self, tmp_path, agent_model, envelope_factory
     ) -> None:
-        mock_anthropic_client.queue_envelopes(
+        agent_model.queue_results(
             [
                 envelope_factory(text="Hi, I'm Alex."),
                 envelope_factory(
@@ -135,7 +135,7 @@ class TestRunCommandHappyPath:
 
         main(
             ["run", "--prospect-script", str(script_path), "--output-dir", str(output_dir)],
-            client_factory=lambda _: mock_anthropic_client,
+            model_factory=lambda _args: agent_model,
         )
 
         run_dir = next(iter(output_dir.iterdir()))
@@ -150,10 +150,10 @@ class TestRunCommandHappyPath:
 
 class TestRunCommandEscalatedPath:
     def test_escalated_termination_recorded_in_result_json(
-        self, tmp_path, mock_anthropic_client, envelope_factory
+        self, tmp_path, agent_model, envelope_factory
     ) -> None:
         """R6: CLI artifact tests must cover escalated termination."""
-        mock_anthropic_client.queue_envelopes(
+        agent_model.queue_results(
             [
                 envelope_factory(text="Hi."),
                 envelope_factory(
@@ -168,7 +168,7 @@ class TestRunCommandEscalatedPath:
 
         exit_code = main(
             ["run", "--prospect-script", str(script_path), "--output-dir", str(output_dir)],
-            client_factory=lambda _: mock_anthropic_client,
+            model_factory=lambda _args: agent_model,
         )
 
         assert exit_code == 0
@@ -180,17 +180,17 @@ class TestRunCommandEscalatedPath:
 
 class TestRunCommandProspectEndedPath:
     def test_prospect_ended_termination_recorded_in_result_json(
-        self, tmp_path, mock_anthropic_client, envelope_factory
+        self, tmp_path, agent_model, envelope_factory
     ) -> None:
         """R6: CLI artifact tests must cover prospect_ended termination."""
-        mock_anthropic_client.queue_envelope(envelope_factory(text="Hi."))
+        agent_model.queue_result(envelope_factory(text="Hi."))
         script_path = tmp_path / "p.json"
         _write_script(script_path, [])  # empty script → prospect_callback returns None immediately
         output_dir = tmp_path / "runs"
 
         exit_code = main(
             ["run", "--prospect-script", str(script_path), "--output-dir", str(output_dir)],
-            client_factory=lambda _: mock_anthropic_client,
+            model_factory=lambda _args: agent_model,
         )
 
         assert exit_code == 0
@@ -201,12 +201,12 @@ class TestRunCommandProspectEndedPath:
 
 class TestRunDirCollision:
     def test_two_runs_in_quick_succession_do_not_collide(
-        self, tmp_path, mock_anthropic_client, envelope_factory
+        self, tmp_path, agent_model, envelope_factory
     ) -> None:
         """Cross-persona finding: harness invocations in the same UTC second must
         not crash on FileExistsError after burning LLM tokens."""
         for _ in range(2):
-            mock_anthropic_client.queue_envelopes(
+            agent_model.queue_results(
                 [
                     envelope_factory(text="Hi."),
                     envelope_factory(
@@ -222,11 +222,11 @@ class TestRunDirCollision:
 
         exit_code_1 = main(
             ["run", "--prospect-script", str(script_path), "--output-dir", str(output_dir)],
-            client_factory=lambda _: mock_anthropic_client,
+            model_factory=lambda _args: agent_model,
         )
         exit_code_2 = main(
             ["run", "--prospect-script", str(script_path), "--output-dir", str(output_dir)],
-            client_factory=lambda _: mock_anthropic_client,
+            model_factory=lambda _args: agent_model,
         )
 
         assert exit_code_1 == 0
@@ -238,11 +238,11 @@ class TestRunDirCollision:
 
 class TestRunCommandAgentErrorPath:
     def test_run_exits_nonzero_on_agent_error(
-        self, tmp_path, mock_anthropic_client
+        self, tmp_path, agent_model
     ) -> None:
         # All retries fail on the greeting → agent_error.
         for _ in range(10):
-            mock_anthropic_client.queue_envelope({"events": [], "state_updates": {}})
+            agent_model.queue_result({"events": [], "state_updates": {}})
 
         script_path = tmp_path / "p.json"
         _write_script(script_path, [])
@@ -250,7 +250,7 @@ class TestRunCommandAgentErrorPath:
 
         exit_code = main(
             ["run", "--prospect-script", str(script_path), "--output-dir", str(output_dir)],
-            client_factory=lambda _: mock_anthropic_client,
+            model_factory=lambda _args: agent_model,
         )
 
         assert exit_code == 3
@@ -263,10 +263,10 @@ class TestRunCommandAgentErrorPath:
 
 class TestRunCommandMaxTurns:
     def test_max_turns_terminates_cleanly(
-        self, tmp_path, mock_anthropic_client, envelope_factory
+        self, tmp_path, agent_model, envelope_factory
     ) -> None:
         for _ in range(10):
-            mock_anthropic_client.queue_envelope(envelope_factory(text="ok"))
+            agent_model.queue_result(envelope_factory(text="ok"))
 
         script_path = tmp_path / "p.json"
         _write_script(script_path, ["a", "b", "c", "d", "e"])
@@ -282,7 +282,7 @@ class TestRunCommandMaxTurns:
                 "--max-turns",
                 "3",
             ],
-            client_factory=lambda _: mock_anthropic_client,
+            model_factory=lambda _args: agent_model,
         )
 
         assert exit_code == 0  # max_turns is a clean termination, not an error.
@@ -292,7 +292,7 @@ class TestRunCommandMaxTurns:
 
 
 class TestPromptScriptValidation:
-    def test_missing_script_file_raises(self, tmp_path, mock_anthropic_client) -> None:
+    def test_missing_script_file_raises(self, tmp_path, agent_model) -> None:
         with pytest.raises(FileNotFoundError):
             main(
                 [
@@ -302,10 +302,10 @@ class TestPromptScriptValidation:
                     "--output-dir",
                     str(tmp_path / "runs"),
                 ],
-                client_factory=lambda _: mock_anthropic_client,
+                model_factory=lambda _args: agent_model,
             )
 
-    def test_non_list_script_raises(self, tmp_path, mock_anthropic_client) -> None:
+    def test_non_list_script_raises(self, tmp_path, agent_model) -> None:
         script_path = tmp_path / "bad.json"
         script_path.write_text('{"not": "a list"}', encoding="utf-8")
 
@@ -318,10 +318,10 @@ class TestPromptScriptValidation:
                     "--output-dir",
                     str(tmp_path / "runs"),
                 ],
-                client_factory=lambda _: mock_anthropic_client,
+                model_factory=lambda _args: agent_model,
             )
 
-    def test_non_string_elements_raise(self, tmp_path, mock_anthropic_client) -> None:
+    def test_non_string_elements_raise(self, tmp_path, agent_model) -> None:
         script_path = tmp_path / "bad.json"
         script_path.write_text('["hello", 42]', encoding="utf-8")
 
@@ -334,5 +334,5 @@ class TestPromptScriptValidation:
                     "--output-dir",
                     str(tmp_path / "runs"),
                 ],
-                client_factory=lambda _: mock_anthropic_client,
+                model_factory=lambda _args: agent_model,
             )

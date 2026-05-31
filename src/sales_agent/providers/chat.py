@@ -48,12 +48,16 @@ def resolve_provider(provider: str | None = None) -> str:
     return chosen
 
 
+DEFAULT_MAX_TOKENS = 4096
+
+
 def build_chat_model(
     *,
     provider: str | None = None,
     model: str | None = None,
     api_key: str | None = None,
     temperature: float = DEFAULT_TEMPERATURE,
+    max_tokens: int = DEFAULT_MAX_TOKENS,
 ) -> BaseChatModel:
     """Construct the LangChain chat model for the resolved provider.
 
@@ -70,6 +74,7 @@ def build_chat_model(
         return ChatOpenAI(
             model=chosen_model,
             temperature=temperature,
+            max_tokens=max_tokens,
             api_key=api_key or os.environ.get("OPENAI_API_KEY"),
         )
 
@@ -78,6 +83,7 @@ def build_chat_model(
     return ChatAnthropic(
         model=chosen_model,
         temperature=temperature,
+        max_tokens=max_tokens,
         api_key=api_key or os.environ.get("ANTHROPIC_API_KEY"),
     )
 
@@ -89,6 +95,7 @@ def build_structured_model(
     model: str | None = None,
     api_key: str | None = None,
     temperature: float = DEFAULT_TEMPERATURE,
+    max_tokens: int = DEFAULT_MAX_TOKENS,
 ) -> Runnable[Any, T]:
     """Return a runnable that maps chat messages to a validated ``schema`` instance.
 
@@ -97,6 +104,16 @@ def build_structured_model(
         envelope = model.invoke([SystemMessage(...), HumanMessage(...)])
     """
     chat = build_chat_model(
-        provider=provider, model=model, api_key=api_key, temperature=temperature
+        provider=provider,
+        model=model,
+        api_key=api_key,
+        temperature=temperature,
+        max_tokens=max_tokens,
     )
-    return chat.with_structured_output(schema)
+    # Use tool-calling, not OpenAI's strict json_schema mode. The agent's Envelope
+    # has a discriminated union (`events`), and OpenAI's strict structured-output
+    # rejects `oneOf` ("'oneOf' is not permitted"). `method="function_calling"`
+    # accepts the union and works across both OpenAI and Anthropic — it's the same
+    # tool-use mechanism the hand-rolled path used. Verified 2026-05-31 against a
+    # multi-event Envelope round-trip on gpt-4o.
+    return chat.with_structured_output(schema, method="function_calling")

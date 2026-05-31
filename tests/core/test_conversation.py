@@ -33,10 +33,10 @@ def _scripted(*lines: str | None):
 
 class TestBookingPath:
     def test_simple_booking_after_two_prospect_turns(
-        self, mock_anthropic_client, envelope_factory
+        self, agent_model, envelope_factory
     ) -> None:
         # Greeting + two-turn discovery + booking.
-        mock_anthropic_client.queue_envelopes(
+        agent_model.queue_results(
             [
                 envelope_factory(
                     text="Hi, I'm Alex.",
@@ -61,7 +61,7 @@ class TestBookingPath:
         runner = ConversationRunner(
             prospect_callback=_scripted("I need math help.", "He's in 7th grade."),
             system_prompt=SYSTEM_PROMPT,
-            client=mock_anthropic_client,
+            model=agent_model,
         )
 
         result = runner.run()
@@ -80,9 +80,9 @@ class TestBookingPath:
 
 class TestEscalationPath:
     def test_discount_request_escalates(
-        self, mock_anthropic_client, envelope_factory
+        self, agent_model, envelope_factory
     ) -> None:
-        mock_anthropic_client.queue_envelopes(
+        agent_model.queue_results(
             [
                 envelope_factory(text="Hi, I'm Alex."),
                 envelope_factory(
@@ -98,7 +98,7 @@ class TestEscalationPath:
         runner = ConversationRunner(
             prospect_callback=_scripted("Can I get 20% off?"),
             system_prompt=SYSTEM_PROMPT,
-            client=mock_anthropic_client,
+            model=agent_model,
         )
 
         result = runner.run()
@@ -112,14 +112,14 @@ class TestEscalationPath:
 
 class TestProspectEndedPath:
     def test_prospect_returns_none_first_turn(
-        self, mock_anthropic_client, envelope_factory
+        self, agent_model, envelope_factory
     ) -> None:
-        mock_anthropic_client.queue_envelope(envelope_factory(text="Hi, I'm Alex."))
+        agent_model.queue_result(envelope_factory(text="Hi, I'm Alex."))
 
         runner = ConversationRunner(
             prospect_callback=_scripted(None),  # hangs up immediately
             system_prompt=SYSTEM_PROMPT,
-            client=mock_anthropic_client,
+            model=agent_model,
         )
 
         result = runner.run()
@@ -131,16 +131,16 @@ class TestProspectEndedPath:
 
 class TestMaxTurnsPath:
     def test_no_termination_event_runs_to_cap(
-        self, mock_anthropic_client, envelope_factory
+        self, agent_model, envelope_factory
     ) -> None:
         # max_turns=5 → greeting + (prospect, agent) * 2 = 5 turns, then cap.
         for _ in range(10):
-            mock_anthropic_client.queue_envelope(envelope_factory(text="continuing"))
+            agent_model.queue_result(envelope_factory(text="continuing"))
 
         runner = ConversationRunner(
             prospect_callback=_scripted("a", "b", "c", "d", "e", "f", "g"),
             system_prompt=SYSTEM_PROMPT,
-            client=mock_anthropic_client,
+            model=agent_model,
             max_turns=5,
         )
 
@@ -152,16 +152,16 @@ class TestMaxTurnsPath:
 
 class TestAgentErrorPath:
     def test_envelope_generation_error_terminates_with_agent_error(
-        self, mock_anthropic_client
+        self, agent_model
     ) -> None:
         # Exhaust retries on the very first (greeting) call.
         for _ in range(10):
-            mock_anthropic_client.queue_envelope({"events": [], "state_updates": {}})
+            agent_model.queue_result({"events": [], "state_updates": {}})
 
         runner = ConversationRunner(
             prospect_callback=_scripted(),
             system_prompt=SYSTEM_PROMPT,
-            client=mock_anthropic_client,
+            model=agent_model,
         )
 
         result = runner.run()
@@ -171,9 +171,9 @@ class TestAgentErrorPath:
         assert "EnvelopeGenerationError" in result.error
 
     def test_prospect_callback_exception_terminates_with_agent_error(
-        self, mock_anthropic_client, envelope_factory
+        self, agent_model, envelope_factory
     ) -> None:
-        mock_anthropic_client.queue_envelope(envelope_factory(text="Hi."))
+        agent_model.queue_result(envelope_factory(text="Hi."))
 
         def raising_callback(transcript: list[Turn]) -> str | None:
             raise RuntimeError("simulated harness bug")
@@ -181,7 +181,7 @@ class TestAgentErrorPath:
         runner = ConversationRunner(
             prospect_callback=raising_callback,
             system_prompt=SYSTEM_PROMPT,
-            client=mock_anthropic_client,
+            model=agent_model,
         )
 
         result = runner.run()
@@ -194,9 +194,9 @@ class TestAgentErrorPath:
 
 class TestDefensiveTermination:
     def test_both_book_and_escalate_resolves_to_booked(
-        self, mock_anthropic_client, envelope_factory
+        self, agent_model, envelope_factory
     ) -> None:
-        mock_anthropic_client.queue_envelope(
+        agent_model.queue_result(
             envelope_factory(
                 text="...",
                 events=[
@@ -209,7 +209,7 @@ class TestDefensiveTermination:
         runner = ConversationRunner(
             prospect_callback=_scripted(),
             system_prompt=SYSTEM_PROMPT,
-            client=mock_anthropic_client,
+            model=agent_model,
         )
 
         result = runner.run()
@@ -219,10 +219,10 @@ class TestDefensiveTermination:
 
 class TestStateMergeAcrossTurns:
     def test_state_accumulates_discovery_fields_across_three_turns(
-        self, mock_anthropic_client, envelope_factory
+        self, agent_model, envelope_factory
     ) -> None:
         """AE1: state preserves prior turn fields when later turns update other fields."""
-        mock_anthropic_client.queue_envelopes(
+        agent_model.queue_results(
             [
                 envelope_factory(
                     text="Hi.", state_updates={"discovery": {"subject": "math"}}
@@ -245,7 +245,7 @@ class TestStateMergeAcrossTurns:
         runner = ConversationRunner(
             prospect_callback=_scripted("yes", "yes"),
             system_prompt=SYSTEM_PROMPT,
-            client=mock_anthropic_client,
+            model=agent_model,
         )
 
         result = runner.run()
@@ -258,16 +258,16 @@ class TestStateMergeAcrossTurns:
 
 class TestMaxTurnsEqualsTwo:
     def test_prospect_fills_final_slot_triggers_mid_loop_guard(
-        self, mock_anthropic_client, envelope_factory
+        self, agent_model, envelope_factory
     ) -> None:
         """R3: with max_turns=2, the prospect turn occupies turn_index=1; the agent
         has no slot for a response, so the mid-loop guard must fire."""
-        mock_anthropic_client.queue_envelope(envelope_factory(text="Hi, I'm Alex."))
+        agent_model.queue_result(envelope_factory(text="Hi, I'm Alex."))
 
         runner = ConversationRunner(
             prospect_callback=_scripted("Hi, I'm asking about tutoring."),
             system_prompt=SYSTEM_PROMPT,
-            client=mock_anthropic_client,
+            model=agent_model,
             max_turns=2,
         )
 
@@ -281,11 +281,11 @@ class TestMaxTurnsEqualsTwo:
 
 class TestMidCallEnvelopeError:
     def test_mid_call_error_preserves_partial_transcript_and_audit(
-        self, mock_anthropic_client, envelope_factory
+        self, agent_model, envelope_factory
     ) -> None:
         """R4: when an EnvelopeGenerationError happens mid-conversation, the partial
         transcript and audit log up to that turn must be preserved in CallResult."""
-        mock_anthropic_client.queue_envelopes(
+        agent_model.queue_results(
             [
                 envelope_factory(
                     text="Hi, I'm Alex.",
@@ -303,12 +303,12 @@ class TestMidCallEnvelopeError:
         # The third call (turn 4 — agent's response to second prospect turn)
         # exhausts all retries.
         for _ in range(5):
-            mock_anthropic_client.queue_envelope({"events": [], "state_updates": {}})
+            agent_model.queue_result({"events": [], "state_updates": {}})
 
         runner = ConversationRunner(
             prospect_callback=_scripted("I need math help.", "tell me more"),
             system_prompt=SYSTEM_PROMPT,
-            client=mock_anthropic_client,
+            model=agent_model,
         )
 
         result = runner.run()
@@ -327,11 +327,11 @@ class TestMidCallEnvelopeError:
 
 class TestStateReconciliation:
     def test_book_trial_event_forces_booked_true_even_if_agent_forgot(
-        self, mock_anthropic_client, envelope_factory
+        self, agent_model, envelope_factory
     ) -> None:
         """R8: when the agent emits book_trial but forgets to set state.booked,
         the runner reconciles the state so termination_reason and final_state agree."""
-        mock_anthropic_client.queue_envelopes(
+        agent_model.queue_results(
             [
                 envelope_factory(text="Hi."),
                 # Agent emits book_trial event but does NOT set booked=True.
@@ -346,7 +346,7 @@ class TestStateReconciliation:
         runner = ConversationRunner(
             prospect_callback=_scripted("yes please"),
             system_prompt=SYSTEM_PROMPT,
-            client=mock_anthropic_client,
+            model=agent_model,
         )
 
         result = runner.run()
@@ -356,9 +356,9 @@ class TestStateReconciliation:
         assert result.final_state.booked is True
 
     def test_escalate_event_forces_escalated_true_even_if_agent_forgot(
-        self, mock_anthropic_client, envelope_factory
+        self, agent_model, envelope_factory
     ) -> None:
-        mock_anthropic_client.queue_envelopes(
+        agent_model.queue_results(
             [
                 envelope_factory(text="Hi."),
                 envelope_factory(
@@ -372,7 +372,7 @@ class TestStateReconciliation:
         runner = ConversationRunner(
             prospect_callback=_scripted("Can I get 20% off?"),
             system_prompt=SYSTEM_PROMPT,
-            client=mock_anthropic_client,
+            model=agent_model,
         )
 
         result = runner.run()
@@ -383,12 +383,12 @@ class TestStateReconciliation:
 
 class TestNoCrossCallMemory:
     def test_two_consecutive_runs_share_no_state(
-        self, mock_anthropic_client, envelope_factory
+        self, agent_model, envelope_factory
     ) -> None:
         """Origin R12 / AE5: every call starts with empty state."""
         # Two booking sequences (3 envelopes each).
         for _ in range(2):
-            mock_anthropic_client.queue_envelopes(
+            agent_model.queue_results(
                 [
                     envelope_factory(text="Hi."),
                     envelope_factory(
@@ -406,7 +406,7 @@ class TestNoCrossCallMemory:
             return ConversationRunner(
                 prospect_callback=_scripted("hi", "yes please"),
                 system_prompt=SYSTEM_PROMPT,
-                client=mock_anthropic_client,
+                model=agent_model,
             )
 
         run1 = make_runner().run()
@@ -422,7 +422,7 @@ class TestNoCrossCallMemory:
 
 class TestAuditLogIntegrity:
     def test_every_audit_log_entry_is_a_valid_event(
-        self, mock_anthropic_client, envelope_factory
+        self, agent_model, envelope_factory
     ) -> None:
         from sales_agent.contracts.events import (
             BookTrial,
@@ -430,7 +430,7 @@ class TestAuditLogIntegrity:
             ObjectionSurfaced,
         )
 
-        mock_anthropic_client.queue_envelopes(
+        agent_model.queue_results(
             [
                 envelope_factory(
                     text="Hi.",
@@ -454,7 +454,7 @@ class TestAuditLogIntegrity:
         runner = ConversationRunner(
             prospect_callback=_scripted("a", "b"),
             system_prompt=SYSTEM_PROMPT,
-            client=mock_anthropic_client,
+            model=agent_model,
         )
 
         result = runner.run()
@@ -465,12 +465,12 @@ class TestAuditLogIntegrity:
 
 
 class TestConstructorValidation:
-    def test_max_turns_below_one_raises(self, mock_anthropic_client) -> None:
+    def test_max_turns_below_one_raises(self, agent_model) -> None:
         with pytest.raises(ValueError):
             ConversationRunner(
                 prospect_callback=_scripted(),
                 system_prompt=SYSTEM_PROMPT,
-                client=mock_anthropic_client,
+                model=agent_model,
                 max_turns=0,
             )
 

@@ -1,83 +1,70 @@
-"""Shared pytest fixtures."""
+"""Shared pytest fixtures.
+
+The agent now talks to the LLM through an injected LangChain structured-output
+runnable (``sales_agent.providers.chat.build_structured_model``) rather than a
+provider SDK. Tests inject ``FakeStructuredRunnable`` in that seat: it has the
+same queue ergonomics the old ``MockAnthropicClient`` had (queue a result, queue
+a raise) but it returns a validated Pydantic object from ``.invoke(messages)``,
+exactly like the real runnable. Queue a dict and it is validated through the
+schema (so a malformed dict raises ``ValidationError`` and exercises the retry
+path); queue a model instance and it is returned as-is.
+"""
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
+from pydantic import BaseModel
 
 
 @dataclass
-class _MockMessage:
-    """Stand-in for the Anthropic SDK's Message response object."""
+class FakeStructuredRunnable:
+    """Stand-in for a ``build_structured_model`` runnable bound to ``schema``.
 
-    content: list[dict[str, Any]]
-    stop_reason: str = "end_turn"
-    model: str = "claude-sonnet-4-6"
+    Satisfies the only method callers use: ``.invoke(messages) -> schema``.
+    """
 
+    schema: type[BaseModel]
+    queue: list[Any] = field(default_factory=list)
+    calls: list[Any] = field(default_factory=list)
 
-@dataclass
-class _MockMessagesAPI:
-    """Stand-in for `client.messages`. Returns canned tool-use envelopes."""
+    # --- queue API (mirrors the old MockAnthropicClient ergonomics) ---
+    def queue_result(self, item: dict[str, Any] | BaseModel) -> None:
+        """Queue a result: a dict (validated through the schema on invoke) or a model."""
+        self.queue.append(("result", item))
 
-    canned_envelopes: list[dict[str, Any]] = field(default_factory=list)
-    calls: list[dict[str, Any]] = field(default_factory=list)
-    raise_on_call: list[Exception | None] = field(default_factory=list)
-
-    def create(self, **kwargs: Any) -> _MockMessage:
-        self.calls.append(kwargs)
-        if self.raise_on_call:
-            exc = self.raise_on_call.pop(0)
-            if exc is not None:
-                raise exc
-        if not self.canned_envelopes:
-            raise AssertionError("No canned envelope queued for this call.")
-        envelope = self.canned_envelopes.pop(0)
-        return _MockMessage(
-            content=[
-                {
-                    "type": "tool_use",
-                    "id": "msg_tool_1",
-                    "name": "emit_envelope",
-                    "input": envelope,
-                }
-            ],
-            stop_reason="tool_use",
-        )
-
-
-@dataclass
-class MockAnthropicClient:
-    """Stand-in for `anthropic.Anthropic`."""
-
-    messages: _MockMessagesAPI = field(default_factory=_MockMessagesAPI)
-
-    def queue_envelope(self, envelope: dict[str, Any]) -> None:
-        self.messages.canned_envelopes.append(envelope)
-
-    def queue_envelopes(self, envelopes: Iterable[dict[str, Any]]) -> None:
-        self.messages.canned_envelopes.extend(envelopes)
+    def queue_results(self, items: Iterable[dict[str, Any] | BaseModel]) -> None:
+        for item in items:
+            self.queue_result(item)
 
     def queue_raise(self, exc: Exception) -> None:
-        self.messages.raise_on_call.append(exc)
+        """Queue an exception to raise on the next invoke (provider/parse failure sim)."""
+        self.queue.append(("raise", exc))
 
-    def queue_skip(self) -> None:
-        """Queue a 'no exception' marker so a subsequent queue_raise targets a later call."""
-        self.messages.raise_on_call.append(None)
+    # --- Runnable surface used by run_turn / prospect ---
+    def invoke(self, messages: Any, config: Any = None, **_: Any) -> BaseModel:
+        self.calls.append(messages)
+        if not self.queue:
+            raise AssertionError("No queued result for this invoke.")
+        kind, value = self.queue.pop(0)
+        if kind == "raise":
+            raise value
+        if isinstance(value, BaseModel):
+            return value
+        # dict → validate through the schema (raises ValidationError on mismatch,
+        # which run_turn / the prospect treat as a retryable failure).
+        return self.schema.model_validate(value)
 
 
 @pytest.fixture
-def mock_anthropic_client() -> MockAnthropicClient:
-    """Return a fresh mock Anthropic client with no queued envelopes.
+def agent_model() -> FakeStructuredRunnable:
+    """A fake structured-output runnable bound to the agent's Envelope schema."""
+    from sales_agent.contracts.envelope import Envelope
 
-    Tests queue envelopes via `client.queue_envelope(...)` and exceptions via
-    `client.queue_raise(...)`. The mock records every `messages.create(**kwargs)`
-    call so assertions can inspect prompt assembly.
-    """
-    return MockAnthropicClient()
+    return FakeStructuredRunnable(Envelope)
 
 
 @pytest.fixture
@@ -101,8 +88,3 @@ def envelope_factory() -> Callable[..., dict[str, Any]]:
         }
 
     return _make
-
-
-def _envelope_to_json(envelope: dict[str, Any]) -> str:
-    """Serialize an envelope dict to a JSON string (helper for assertions)."""
-    return json.dumps(envelope, sort_keys=True)

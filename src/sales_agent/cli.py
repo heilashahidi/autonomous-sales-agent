@@ -23,32 +23,35 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from sales_agent.client import AnthropicClient
 from sales_agent.core.conversation import (
     CallResult,
     ConversationRunner,
     DEFAULT_MAX_TURNS,
 )
-from sales_agent.core.turn import Turn
+from sales_agent.core.turn import EnvelopeModel, Turn
+from sales_agent.contracts.envelope import Envelope
 from sales_agent.prompts.loader import assemble_system_prompt
+from sales_agent.providers.chat import build_structured_model
 from sales_agent.versioning import compute_agent_version
 
 logger = logging.getLogger(__name__)
 
 
-ClientFactory = Callable[[str | None], AnthropicClient]
+# A factory that builds the agent's structured-output model from parsed args.
+# Injectable so tests can supply a fake runnable instead of a live provider.
+ModelFactory = Callable[[argparse.Namespace], EnvelopeModel]
 
 
 def main(
     argv: list[str] | None = None,
     *,
-    client_factory: ClientFactory | None = None,
+    model_factory: ModelFactory | None = None,
 ) -> int:
     """CLI entry point. Returns process exit code.
 
-    ``client_factory`` lets tests inject a mock client without monkeypatching
-    the anthropic module. Production callers should not pass it — the default
-    factory constructs ``anthropic.Anthropic(api_key=...)``.
+    ``model_factory`` lets tests inject a fake structured-output runnable without
+    a live provider. Production callers should not pass it — the default factory
+    builds a LangChain model via ``build_structured_model``.
     """
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -58,7 +61,7 @@ def main(
         return 0
 
     if args.command == "run":
-        return _cmd_run(args, client_factory=client_factory or _default_client_factory)
+        return _cmd_run(args, model_factory=model_factory or _default_model_factory)
 
     parser.print_help()
     return 1
@@ -93,9 +96,19 @@ def _build_parser() -> argparse.ArgumentParser:
         help=f"Maximum total turns before forced termination (default {DEFAULT_MAX_TURNS})",
     )
     run_parser.add_argument(
+        "--provider",
+        default=None,
+        help="LLM provider: openai (default) or anthropic. Falls back to SALES_AGENT_PROVIDER env var.",
+    )
+    run_parser.add_argument(
+        "--model",
+        default=None,
+        help="Model name override (defaults to the provider's default).",
+    )
+    run_parser.add_argument(
         "--api-key",
         default=None,
-        help="Anthropic API key. Defaults to ANTHROPIC_API_KEY env var.",
+        help="Provider API key. Defaults to the provider's conventional env var.",
     )
 
     sub.add_parser("version", help="Print the current agent version hash and exit")
@@ -103,10 +116,9 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _cmd_run(args: argparse.Namespace, *, client_factory: ClientFactory) -> int:
+def _cmd_run(args: argparse.Namespace, *, model_factory: ModelFactory) -> int:
     script = _load_prospect_script(args.prospect_script)
-    api_key = args.api_key or os.environ.get("ANTHROPIC_API_KEY")
-    client = client_factory(api_key)
+    model = model_factory(args)
 
     # Compute the version once at the start of the run so the directory name
     # and the result.json version field cannot disagree, even if prompt or KB
@@ -117,7 +129,7 @@ def _cmd_run(args: argparse.Namespace, *, client_factory: ClientFactory) -> int:
     runner = ConversationRunner(
         prospect_callback=_make_scripted_callback(script),
         system_prompt=assemble_system_prompt(),
-        client=client,
+        model=model,
         max_turns=args.max_turns,
     )
 
@@ -132,18 +144,14 @@ def _cmd_run(args: argparse.Namespace, *, client_factory: ClientFactory) -> int:
     return 0 if result.termination_reason != "agent_error" else 3
 
 
-def _default_client_factory(api_key: str | None) -> AnthropicClient:
-    """Construct a real Anthropic client. Imported lazily so the CLI test suite
-    does not require the anthropic package to be importable for paths that don't
-    instantiate the real client.
-    """
-    if not api_key:
-        raise RuntimeError(
-            "ANTHROPIC_API_KEY not set; pass --api-key or export the env var"
-        )
-    import anthropic
-
-    return anthropic.Anthropic(api_key=api_key)
+def _default_model_factory(args: argparse.Namespace) -> EnvelopeModel:
+    """Build the agent's structured-output model from CLI args (live provider)."""
+    return build_structured_model(
+        Envelope,
+        provider=args.provider,
+        model=args.model,
+        api_key=args.api_key,
+    )
 
 
 def _load_prospect_script(path: Path) -> list[str]:
