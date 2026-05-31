@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Iterable, Protocol, runtime_checkable
+from typing import Callable, Iterable, Protocol, runtime_checkable
 
 from sales_agent.contracts.envelope import Envelope
 from sales_agent.core.conversation import (
@@ -75,11 +75,13 @@ class TurnPlayback:
 class AudioChannel(Protocol):
     """The audio transport the driver talks to (a WebSocket session in U5e)."""
 
-    def listen(self) -> bytes | None:
-        """Block until the prospect finishes an utterance; return its audio.
+    def listen(self) -> bytes | str | None:
+        """Block until the prospect finishes an utterance.
 
-        Return ``None`` on hangup / channel close. Raise :class:`SilenceTimeout`
-        when no speech arrives within the silence threshold.
+        Return ``bytes`` for a spoken utterance (the driver runs STT), ``str`` for
+        a typed utterance (used directly — the text-fallback path), or ``None`` on
+        hangup / channel close. Raise :class:`SilenceTimeout` when no speech arrives
+        within the silence threshold.
         """
         ...
 
@@ -104,6 +106,10 @@ class VoiceDriver:
     max_turns: int = DEFAULT_MAX_TURNS
     reprompt_text: str = DEFAULT_REPROMPT
     audio_filename: str = DEFAULT_AUDIO_FILENAME
+    # Optional (role, text) sink so the UI can render a live transcript. Roles:
+    # "you" (prospect, post-STT) and "hallie" (agent, the envelope text). Best-effort:
+    # a failed send is logged, never ends the call.
+    on_transcript: Callable[[str, str], None] | None = None
 
     playbacks: list[TurnPlayback] = field(default_factory=list, init=False)
 
@@ -129,7 +135,7 @@ class VoiceDriver:
         reprompted = False
         while True:
             try:
-                audio = self.channel.listen()
+                item = self.channel.listen()
             except SilenceTimeout:
                 if reprompted:
                     logger.info("second silence after re-prompt; ending call")
@@ -138,12 +144,20 @@ class VoiceDriver:
                 logger.info("silence timeout; re-prompting once")
                 self._speak(self.reprompt_text, interruptible=True)
                 continue
-            if audio is None:
+            if item is None:
                 return None  # hangup / channel closed
-            return self.transcriber.transcribe(audio, filename=self.audio_filename)
+            # str = typed utterance (text fallback, no STT); bytes = spoken audio.
+            text = (
+                item
+                if isinstance(item, str)
+                else self.transcriber.transcribe(item, filename=self.audio_filename)
+            )
+            self._emit_transcript("you", text)
+            return text
 
     def _on_agent_turn(self, envelope: Envelope, is_terminal: bool) -> None:
         """Speak the agent's turn. Terminal turns are protected from barge-in."""
+        self._emit_transcript("hallie", envelope.text)
         result = self._speak(envelope.text, interruptible=not is_terminal)
         self.playbacks.append(
             TurnPlayback(
@@ -157,3 +171,11 @@ class VoiceDriver:
 
     def _speak(self, text: str, *, interruptible: bool) -> PlaybackResult:
         return self.channel.play(self.speaker.stream(text), interruptible=interruptible)
+
+    def _emit_transcript(self, role: str, text: str) -> None:
+        if self.on_transcript is None:
+            return
+        try:
+            self.on_transcript(role, text)
+        except Exception:  # noqa: BLE001 - transcript is best-effort, never fatal
+            logger.debug("on_transcript failed", exc_info=True)

@@ -83,6 +83,71 @@ class TestHappyPath:
         assert [audio for audio, _ in transcriber.calls] == [b"a1", b"a2"]
 
 
+class TestTranscript:
+    def test_on_transcript_fires_for_you_and_hallie_in_order(
+        self, agent_model, envelope_factory
+    ) -> None:
+        _booking_agent_script(agent_model, envelope_factory)
+        channel = FakeAudioChannel(listen_script=[b"a1", b"a2"])
+        transcriber = FakeTranscriber()
+        transcriber.queue_text("I need math help")
+        transcriber.queue_text("yes book it")
+        seen: list[tuple[str, str]] = []
+        driver = VoiceDriver(
+            channel=channel,
+            transcriber=transcriber,
+            speaker=FakeSpeaker(),
+            model=agent_model,
+            system_prompt=SYSTEM_PROMPT,
+            on_transcript=lambda role, text: seen.append((role, text)),
+        )
+
+        driver.run()
+
+        # Greeting (hallie) → you → mid (hallie) → you → booking (hallie).
+        assert seen == [
+            ("hallie", "Hi, this is Hallie!"),
+            ("you", "I need math help"),
+            ("hallie", "Got it, math."),
+            ("you", "yes book it"),
+            ("hallie", "Booked your trial!"),
+        ]
+
+    def test_transcript_sink_failure_is_swallowed(
+        self, agent_model, envelope_factory
+    ) -> None:
+        agent_model.queue_result(envelope_factory(text="Hi!"))
+
+        def boom(role: str, text: str) -> None:
+            raise RuntimeError("ws gone")
+
+        driver = VoiceDriver(
+            channel=FakeAudioChannel(listen_script=[None]),
+            transcriber=FakeTranscriber(),
+            speaker=FakeSpeaker(),
+            model=agent_model,
+            system_prompt=SYSTEM_PROMPT,
+            on_transcript=boom,
+        )
+        # A failing transcript sink must NOT crash or change termination.
+        result = driver.run()
+        assert result.termination_reason == "prospect_ended"
+
+
+class TestTextFallback:
+    def test_typed_utterance_bypasses_stt(self, agent_model, envelope_factory) -> None:
+        _booking_agent_script(agent_model, envelope_factory)
+        # Typed utterances arrive as str on the channel; bytes would go through STT.
+        channel = FakeAudioChannel(listen_script=["I need math help", "yes book it"])
+        transcriber = FakeTranscriber()  # nothing queued — must NOT be called
+        driver = _driver(channel, transcriber, FakeSpeaker(), agent_model)
+
+        result = driver.run()
+
+        assert result.termination_reason == "booked"
+        assert transcriber.calls == []  # STT skipped for typed input
+
+
 class TestBargeIn:
     def test_non_terminal_turn_is_interruptible_and_records_partial(
         self, agent_model, envelope_factory

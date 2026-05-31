@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.staticfiles import StaticFiles
 
 from sales_agent.artifacts import build_result_payload, make_run_dir, write_artifacts
 from sales_agent.contracts.envelope import Envelope
@@ -82,7 +83,7 @@ class WebSocketAudioChannel:
         self._send_control = send_control
         self._silence_timeout = silence_timeout
 
-    def listen(self) -> bytes | None:
+    def listen(self) -> bytes | str | None:
         self._send_control({"type": "listening"})
         try:
             item = self._inbound.get(timeout=self._silence_timeout)
@@ -92,7 +93,7 @@ class WebSocketAudioChannel:
             raise SilenceTimeout()
         if item is CLOSE:
             return None
-        return item
+        return item  # bytes (spoken → STT) or str (typed → used directly)
 
     def play(self, chunks: Iterable[bytes], *, interruptible: bool) -> PlaybackResult:
         self._interrupt.clear()  # fresh per turn — ignore stale barge-ins
@@ -179,12 +180,16 @@ def create_app(
 
         version_full = compute_agent_version(full=True)
         version = version_full[:12]
+        def send_transcript(role: str, text: str) -> None:
+            send_control({"type": "transcript", "role": role, "text": text})
+
         driver = VoiceDriver(
             channel=channel,
             transcriber=transcriber,
             speaker=speaker,
             model=model,
             system_prompt=assemble_system_prompt(),
+            on_transcript=send_transcript,
         )
 
         async def reader() -> None:
@@ -205,6 +210,9 @@ def create_app(
                         if kind == "end_of_utterance":
                             inbound.put(bytes(buffer))
                             buffer = bytearray()
+                        elif kind == "text_utterance":
+                            # Text fallback: typed input bypasses STT (str on the queue).
+                            inbound.put(str(event.get("text", "")))
                         elif kind == "interrupt":
                             interrupt.set()
                         elif kind == "hangup":
@@ -242,6 +250,12 @@ def create_app(
             await ws.close()
         except Exception:  # noqa: BLE001 - best-effort close
             logger.debug("voice_endpoint: close after done failed", exc_info=True)
+
+    # Serve the web demo at "/" (same-origin as the WS — getUserMedia + WS both
+    # need a secure/same origin). Registered AFTER /voice so the WS route wins.
+    web_dir = Path(__file__).resolve().parents[2] / "web"
+    if web_dir.is_dir():
+        app.mount("/", StaticFiles(directory=str(web_dir), html=True), name="web")
 
     return app
 

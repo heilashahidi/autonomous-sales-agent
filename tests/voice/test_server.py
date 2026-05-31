@@ -209,6 +209,71 @@ class TestEndToEnd:
         assert len(agent_rows) == 3
         assert all("voice" in r for r in agent_rows)
 
+    def test_transcript_messages_stream_to_client(
+        self, tmp_path, agent_model, envelope_factory
+    ) -> None:
+        _booking_script(agent_model, envelope_factory)
+        transcriber = FakeTranscriber()
+        transcriber.queue_text("I need math help")
+        transcriber.queue_text("yes book it")
+        app = create_app(
+            model_factory=lambda: agent_model,
+            transcriber_factory=lambda: transcriber,
+            speaker_factory=FakeSpeaker,
+            output_dir=tmp_path,
+            silence_timeout=5.0,
+        )
+        client = TestClient(app)
+        transcripts: list[tuple[str, str]] = []
+
+        def drain_collecting_transcripts(ws, target: str) -> dict:
+            while True:
+                msg = ws.receive()
+                if msg["type"] == "websocket.close":
+                    raise AssertionError(f"closed before {target}")
+                text = msg.get("text")
+                if text is None:
+                    continue
+                data = json.loads(text)
+                if data.get("type") == "transcript":
+                    transcripts.append((data["role"], data["text"]))
+                elif data.get("type") == target:
+                    return data
+
+        with client.websocket_connect("/voice") as ws:
+            drain_collecting_transcripts(ws, "listening")
+            ws.send_bytes(b"audio-1")
+            ws.send_text(json.dumps({"type": "end_of_utterance"}))
+            drain_collecting_transcripts(ws, "listening")
+            ws.send_bytes(b"audio-2")
+            ws.send_text(json.dumps({"type": "end_of_utterance"}))
+            drain_collecting_transcripts(ws, "done")
+
+        assert ("hallie", "Hi, this is Hallie!") in transcripts
+        assert ("you", "I need math help") in transcripts
+        assert ("hallie", "Booked your trial!") in transcripts
+
+    def test_text_fallback_drives_conversation_without_audio(
+        self, tmp_path, agent_model, envelope_factory
+    ) -> None:
+        _booking_script(agent_model, envelope_factory)
+        # No transcriber queue: typed input must bypass STT entirely.
+        app = create_app(
+            model_factory=lambda: agent_model,
+            transcriber_factory=FakeTranscriber,
+            speaker_factory=FakeSpeaker,
+            output_dir=tmp_path,
+            silence_timeout=5.0,
+        )
+        client = TestClient(app)
+        with client.websocket_connect("/voice") as ws:
+            _wait_for(ws, "listening")
+            ws.send_text(json.dumps({"type": "text_utterance", "text": "I need math help"}))
+            _wait_for(ws, "listening")
+            ws.send_text(json.dumps({"type": "text_utterance", "text": "yes book it"}))
+            done = _wait_for(ws, "done")
+        assert done["termination_reason"] == "booked"
+
     def test_hangup_before_speaking_ends_prospect_ended(
         self, tmp_path, agent_model, envelope_factory
     ) -> None:
