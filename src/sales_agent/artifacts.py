@@ -101,6 +101,7 @@ def write_artifacts(
     *,
     version: str,
     version_full: str,
+    transcript_rows: list[Mapping[str, Any]] | None = None,
 ) -> None:
     """Write ``transcript.jsonl``, ``result.json``, and ``version.txt``.
 
@@ -108,11 +109,20 @@ def write_artifacts(
     :func:`build_result_payload`), so callers control the exact key order. JSON
     formatting (``indent=2``, ``ensure_ascii=False``, trailing newline) is fixed
     here so every caller's bytes match.
+
+    ``transcript_rows`` is an optional override: when provided, those dicts are
+    written one-per-line instead of serializing ``transcript`` directly. The voice
+    path uses it to attach ``spoken_text`` to agent rows. CLI/harness pass ``None``
+    and get the unchanged ``Turn.model_dump_json()`` output (byte-identical).
     """
     transcript_path = run_dir / "transcript.jsonl"
     with transcript_path.open("w", encoding="utf-8") as fh:
-        for turn in transcript:
-            fh.write(turn.model_dump_json() + "\n")
+        if transcript_rows is not None:
+            for row in transcript_rows:
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        else:
+            for turn in transcript:
+                fh.write(turn.model_dump_json() + "\n")
 
     (run_dir / "result.json").write_text(
         json.dumps(result_payload, indent=2, ensure_ascii=False) + "\n",
