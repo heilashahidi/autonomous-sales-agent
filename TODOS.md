@@ -13,10 +13,16 @@ the PRD-anchored framing and layer sequence.
 
 ## P2 — deferred scope (in roadmap, not this sprint)
 
-- [ ] **Cloud deploy (AWS or GCP)** — host the voice web demo on a public URL.
-  Satisfies the AWS/GCP stack item and gives graders a clickable link. Deferred
-  because "web for demo purposes" is met by a local/Docker demo + recording.
-  Depends on: L1 voice + L3 dashboard existing. Effort M.
+- [ ] **Cloud deploy — Railway (chosen)** — host the voice web demo on a public URL.
+  Railway is the chosen target (decided 2026-05-31): supports WebSockets (the /voice
+  endpoint needs them) and gives an HTTPS URL, which `getUserMedia` mic access
+  requires — so it unblocks sharing the demo, not just hosting it. Start cmd:
+  `uvicorn voice.server:app --host 0.0.0.0 --port $PORT` via Procfile/railway.json or
+  a Dockerfile (Dockerfile also satisfies the PRD's Docker stack item). Secrets
+  (`OPENAI_API_KEY`, `ELEVENLABS_API_KEY`) as Railway env vars. Caveat: PRD's
+  suggested stack names AWS/GCP; Railway is a PaaS on GCP, defensible as GCP-backed
+  but revisit if the stack list is binding (P1). Deferred from U5 because the local
+  demo works first. Depends on: L1 voice. Effort S–M.
 
 - [ ] **TensorFlow confidence model (L5, gated)** — Keras classifier on the
   harness `result.json` corpus predicting P(book) per turn; feeds the PRD's

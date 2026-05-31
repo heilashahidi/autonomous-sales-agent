@@ -247,7 +247,21 @@ fails fast. Multi-session hardening is a TODO, not U5.
 - **U5f — Web front-end.** Vanilla JS: mic capture, client VAD, WS streaming, audio
   playback + flush-on-barge-in, "thinking" indicator. **Files:** `web/index.html`,
   `web/app.js`. **Run path (distribution):** documented local launch
-  (`uvicorn voice.server:app` + open `web/index.html`); cloud deploy stays P2.
+  (`uvicorn voice.server:app` + open `web/index.html`); cloud deploy = **Railway**
+  (see TODOS P2 — WS support + HTTPS public URL, which `getUserMedia` requires).
+
+  **Design (locked via /plan-design-review 2026-05-31; see `DESIGN.md` + approved
+  sketch):** Navy + gold Nerdy brand (navy = structure/actions, gold = live-state
+  energy, graphic-only). Single **orb hero** that morphs per WS control message
+  (idle → listening rings → thinking dots → speaking bars). Hallie identity =
+  monogram + "Your Nerdy learning advisor" + live status dot. **Transcript always
+  visible below the orb**, grows with the conversation. **Outcome-specific terminal
+  states** — booked is the hero payoff (gold check, "Trial booked!", subject/grade
+  recap, next step); escalated / ended / error each get their own. **"Type instead"
+  text fallback** feeding the same agent-turn path (mic-less graders / quiet rooms /
+  non-speech a11y). Mic-permission + connection-dropped are first-class designed
+  cards. Type: Fraunces (display) + Plus Jakarta Sans (UI). A11y: ≥16px body, ≥4.5:1
+  contrast, ≥44px targets, ARIA live region announcing state + new transcript turns.
 
 #### Test plan (U5)
 Offline by default, mirroring the existing 198-test convention:
@@ -385,6 +399,12 @@ Synthesized from this review's findings. Each derives from a specific decision a
   - Files: `TODOS.md`
   - Verify: entries present with context
 
+## Approved Mockups
+
+| Screen | Mockup Path | Direction | Notes |
+|--------|-------------|-----------|-------|
+| Voice screen (U5f) | `~/.gstack/projects/heilashahidi-autonomous-sales-agent/designs/voice-screen-20260531/voice-screen-sketch.html` | Navy+gold orb-hero voice UI; states map to WS control messages | Hand-built HTML sketch (AI image gen blocked on OpenAI org verification). Tokens → `DESIGN.md`. |
+
 ## GSTACK REVIEW REPORT
 
 | Review | Trigger | Why | Runs | Status | Findings |
@@ -392,7 +412,7 @@ Synthesized from this review's findings. Each derives from a specific decision a
 | CEO Review | `/plan-ceo-review` | Scope & strategy | 1 | clean | 9 proposals, 6 accepted, 3 deferred |
 | Eng Review | `/plan-eng-review` | Architecture & tests (required) | 2 | clean | U5: 9 decisions locked, 0 critical gaps |
 | Codex Review | `/codex review` | Independent 2nd opinion | 1 | issues_found | Claude subagent (Codex not installed); 8 findings, A2 correction applied |
-| Design Review | `/plan-design-review` | UI/UX gaps | 0 | — | voice web UI not yet plan-reviewed |
+| Design Review | `/plan-design-review` | UI/UX gaps | 1 | clean | U5f voice screen: 2.5/10 → 9/10, 6 decisions, sketch approved |
 
 - **Eng review scope (this run):** U5 real-time voice — fleshed the stub into 6 sub-units.
 - **Decisions locked (U5):** (1) cascade I/O adapter, not speech-to-speech; (2) sync runner in
@@ -410,6 +430,10 @@ Synthesized from this review's findings. Each derives from a specific decision a
 - **Flagged (carried):** ElevenLabs is off the PRD's suggested stack list — note in the limitations
   memo (rides TODOS P1 bindingness). The fabricated "free-trial" KB fix (TODOS P3) is now *spoken
   aloud* in the demo — keep out of the demo KB until Nerdy confirms policy.
+- **DESIGN:** U5f voice screen reviewed (navy+gold orb, transcript-always-visible,
+  outcome-specific terminal states, type-instead fallback, first-class error states);
+  tokens locked into `DESIGN.md`; approved sketch at
+  `~/.gstack/projects/heilashahidi-autonomous-sales-agent/designs/voice-screen-20260531/voice-screen-sketch.html`.
 - **UNRESOLVED:** none.
-- **VERDICT:** ENG CLEARED — ready to implement, U5a first. (CEO review clear; design review
-  recommended before U5f web UI lands.)
+- **VERDICT:** ENG + DESIGN CLEARED — ready to implement (U5a → U5b → U5c/d/e → U5f).
+  CEO review clear. Deploy target = Railway (TODOS P2).
