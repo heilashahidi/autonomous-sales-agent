@@ -47,6 +47,22 @@ transcript and walk a pre-canned script.
 """
 
 
+OnAgentTurn = Callable[[Envelope, bool], None]
+"""Side-effect hook fired right after each agent envelope is recorded.
+
+Receives ``(envelope, is_terminal)`` where ``is_terminal`` is True when this
+envelope's events end the call (``book_trial``/``escalate``). Crucially it fires
+for the TERMINAL turn too — the runner returns immediately on a terminal event
+and never calls ``prospect_callback`` again, so this is the *only* hook the voice
+adapter (U5) gets to speak the closing "I've booked your trial" line.
+
+Default is ``None`` (no-op): the harness and text CLI pass nothing, so their
+behavior and artifacts are unchanged. An exception raised here is caught and
+ends the call as ``agent_error`` (a TTS failure should produce artifacts, not
+crash), mirroring ``prospect_callback`` exception handling.
+"""
+
+
 @dataclass
 class CallResult:
     """Output of one full call lifecycle."""
@@ -65,6 +81,11 @@ class ConversationRunner:
       1. Greeting (turn 0, agent, ``prospect_turn=None``).
       2. Alternating prospect / agent turns until termination.
 
+    After every agent envelope is recorded — including the terminal one — the
+    optional ``on_agent_turn(envelope, is_terminal)`` hook fires. This is the seam
+    the voice adapter (U5) uses to speak each turn; it is a no-op when unset, so the
+    harness/CLI are unaffected.
+
     Termination check order (highest-priority first inside an envelope):
       1. ``EnvelopeGenerationError`` from U5 → ``agent_error``.
       2. ``prospect_callback`` raised → ``agent_error``.
@@ -82,6 +103,7 @@ class ConversationRunner:
         system_prompt: str,
         model: EnvelopeModel,
         max_turns: int = DEFAULT_MAX_TURNS,
+        on_agent_turn: OnAgentTurn | None = None,
     ) -> None:
         if max_turns < 1:
             raise ValueError(f"max_turns must be >= 1, got {max_turns}")
@@ -89,6 +111,7 @@ class ConversationRunner:
         self.system_prompt = system_prompt
         self.model = model
         self.max_turns = max_turns
+        self.on_agent_turn = on_agent_turn
 
     def run(self) -> CallResult:
         state = AgentState()
@@ -114,6 +137,9 @@ class ConversationRunner:
         next_turn_index += 1
 
         terminal = _terminal_reason_from_events(envelope.events)
+        hook_error = self._emit_agent_turn(envelope, terminal is not None)
+        if hook_error is not None:
+            return CallResult(state, transcript, audit_log, "agent_error", error=hook_error)
         if terminal is not None:
             return CallResult(state, transcript, audit_log, terminal)
 
@@ -173,6 +199,15 @@ class ConversationRunner:
             next_turn_index += 1
 
             terminal = _terminal_reason_from_events(envelope.events)
+            hook_error = self._emit_agent_turn(envelope, terminal is not None)
+            if hook_error is not None:
+                return CallResult(
+                    final_state=state,
+                    transcript=transcript,
+                    audit_log=audit_log,
+                    termination_reason="agent_error",
+                    error=hook_error,
+                )
             if terminal is not None:
                 return CallResult(state, transcript, audit_log, terminal)
 
@@ -202,6 +237,22 @@ class ConversationRunner:
         except EnvelopeGenerationError as exc:
             logger.warning("EnvelopeGenerationError at turn_index=%d", turn_index)
             return f"EnvelopeGenerationError at turn {turn_index}: {exc}"
+
+    def _emit_agent_turn(self, envelope: Envelope, is_terminal: bool) -> str | None:
+        """Fire the ``on_agent_turn`` hook. Return an error string if it raised.
+
+        Side effects only (e.g. voice TTS). A raised exception is caught and turned
+        into an ``agent_error`` termination by the caller — a failed playback should
+        write artifacts, not crash the call (same posture as ``prospect_callback``).
+        """
+        if self.on_agent_turn is None:
+            return None
+        try:
+            self.on_agent_turn(envelope, is_terminal)
+            return None
+        except Exception as exc:
+            logger.exception("on_agent_turn raised")
+            return f"on_agent_turn raised: {type(exc).__name__}: {exc}"
 
 
 def _reconcile_state_with_terminal_events(

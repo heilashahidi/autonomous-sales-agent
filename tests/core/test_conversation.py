@@ -475,6 +475,112 @@ class TestConstructorValidation:
             )
 
 
+class TestOnAgentTurnHook:
+    """U5b: the additive on_agent_turn hook the voice adapter speaks through."""
+
+    def test_hook_fires_for_each_agent_turn_including_terminal(
+        self, agent_model, envelope_factory
+    ) -> None:
+        agent_model.queue_results(
+            [
+                envelope_factory(text="Hi."),
+                envelope_factory(
+                    text="Got it.", state_updates={"discovery": {"subject": "math"}}
+                ),
+                envelope_factory(
+                    text="Booked!",
+                    events=[{"type": "book_trial"}],
+                    state_updates={"booked": True},
+                ),
+            ]
+        )
+        seen: list[tuple[str, bool]] = []
+
+        def hook(envelope, is_terminal) -> None:
+            seen.append((envelope.text, is_terminal))
+
+        runner = ConversationRunner(
+            prospect_callback=_scripted("math help", "yes"),
+            system_prompt=SYSTEM_PROMPT,
+            model=agent_model,
+            on_agent_turn=hook,
+        )
+        result = runner.run()
+
+        assert result.termination_reason == "booked"
+        # Fires once per AGENT turn (greeting, mid, booking) — never on prospect
+        # turns — and the TERMINAL booking turn fires with is_terminal=True even
+        # though the runner returns immediately after.
+        assert seen == [("Hi.", False), ("Got it.", False), ("Booked!", True)]
+
+    def test_escalate_turn_fires_hook_with_is_terminal_true(
+        self, agent_model, envelope_factory
+    ) -> None:
+        agent_model.queue_results(
+            [
+                envelope_factory(text="Hi."),
+                envelope_factory(
+                    text="Let me get someone.",
+                    events=[{"type": "escalate", "reason": "discount"}],
+                ),
+            ]
+        )
+        seen: list[tuple[str, bool]] = []
+        runner = ConversationRunner(
+            prospect_callback=_scripted("20% off?"),
+            system_prompt=SYSTEM_PROMPT,
+            model=agent_model,
+            on_agent_turn=lambda env, term: seen.append((env.text, term)),
+        )
+        result = runner.run()
+
+        assert result.termination_reason == "escalated"
+        assert seen[-1] == ("Let me get someone.", True)
+
+    def test_default_none_hook_is_noop(self, agent_model, envelope_factory) -> None:
+        """No hook → behavior is exactly as before (harness/CLI path)."""
+        agent_model.queue_results(
+            [
+                envelope_factory(text="Hi."),
+                envelope_factory(text="Booked!", events=[{"type": "book_trial"}]),
+            ]
+        )
+        runner = ConversationRunner(
+            prospect_callback=_scripted("yes"),
+            system_prompt=SYSTEM_PROMPT,
+            model=agent_model,
+        )
+        result = runner.run()
+        assert result.termination_reason == "booked"
+
+    def test_hook_exception_terminates_agent_error_with_partial_transcript(
+        self, agent_model, envelope_factory
+    ) -> None:
+        """A TTS/playback failure in the hook ends the call as agent_error, not a crash."""
+        agent_model.queue_result(envelope_factory(text="Hi."))
+
+        def boom(envelope, is_terminal) -> None:
+            raise RuntimeError("tts socket died")
+
+        runner = ConversationRunner(
+            prospect_callback=_scripted("hello"),
+            system_prompt=SYSTEM_PROMPT,
+            model=agent_model,
+            on_agent_turn=boom,
+        )
+        result = runner.run()
+
+        assert result.termination_reason == "agent_error"
+        assert result.error is not None
+        assert "on_agent_turn raised" in result.error
+        assert "RuntimeError" in result.error
+        assert "tts socket died" in result.error
+        # The greeting turn is recorded before the hook fires, so the partial
+        # transcript survives into the artifact.
+        assert len(result.transcript) == 1
+        assert result.transcript[0].text == "Hi."
+
+
 class TestTerminalReasonHelper:
     def test_no_terminal_events_returns_none(self) -> None:
         from sales_agent.contracts.events import DiscoveryQuestionAsked
