@@ -16,15 +16,12 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import os
-import secrets
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Callable
 
+from sales_agent.artifacts import build_result_payload, make_run_dir, write_artifacts
 from sales_agent.core.conversation import (
-    CallResult,
     ConversationRunner,
     DEFAULT_MAX_TURNS,
 )
@@ -134,8 +131,11 @@ def _cmd_run(args: argparse.Namespace, *, model_factory: ModelFactory) -> int:
     )
 
     result = runner.run()
-    run_dir = _make_run_dir(args.output_dir, version)
-    _write_artifacts(run_dir, result, version=version, version_full=version_full)
+    run_dir = make_run_dir(args.output_dir, version)
+    payload = build_result_payload(result, version=version, version_full=version_full)
+    write_artifacts(
+        run_dir, result.transcript, payload, version=version, version_full=version_full
+    )
 
     print(f"Run wrote to: {run_dir}")
     print(f"  termination_reason: {result.termination_reason}")
@@ -192,53 +192,6 @@ def _make_scripted_callback(
         return text
 
     return callback
-
-
-def _make_run_dir(output_dir: Path, version: str) -> Path:
-    """Create a run directory under ``output_dir``.
-
-    Timestamp resolution is milliseconds + a 6-char random suffix so concurrent
-    harness invocations within the same UTC second don't collide on
-    ``FileExistsError`` after burning LLM tokens.
-    """
-    output_dir.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(timezone.utc)
-    timestamp = now.strftime("%Y%m%dT%H%M%S") + f"_{now.microsecond // 1000:03d}Z"
-    suffix = secrets.token_hex(3)
-    run_dir = output_dir / f"{timestamp}-{version}-{suffix}"
-    run_dir.mkdir(parents=True, exist_ok=False)
-    return run_dir
-
-
-def _write_artifacts(
-    run_dir: Path,
-    result: CallResult,
-    *,
-    version: str,
-    version_full: str,
-) -> None:
-    """Write transcript.jsonl, result.json, and version.txt."""
-    transcript_path = run_dir / "transcript.jsonl"
-    with transcript_path.open("w", encoding="utf-8") as fh:
-        for turn in result.transcript:
-            fh.write(turn.model_dump_json() + "\n")
-
-    result_payload: dict[str, Any] = {
-        "version": version,
-        "version_full": version_full,
-        "termination_reason": result.termination_reason,
-        "final_state": result.final_state.model_dump(),
-        "audit_log": [event.model_dump() for event in result.audit_log],
-        "error": result.error,
-    }
-    (run_dir / "result.json").write_text(
-        json.dumps(result_payload, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
-
-    (run_dir / "version.txt").write_text(
-        f"{version}\n{version_full}\n", encoding="utf-8"
-    )
 
 
 if __name__ == "__main__":

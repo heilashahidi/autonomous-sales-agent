@@ -1,0 +1,124 @@
+"""Shared run-artifact writer for the agent CLI, the harness, and (soon) voice.
+
+Three callers produce the same on-disk shape for one call; this module is the
+single source of truth so they cannot drift (DRY; closes TODOS P3). Extracted
+from ``sales_agent.cli`` and ``harness.runner``, which previously held
+near-identical copies.
+
+Artifact layout (one timestamped, non-overwriting directory per call)::
+
+    {ts_ms}-{version}[-{tag}]-{suffix}/
+      ├── transcript.jsonl   one Turn JSON per line, in order
+      ├── result.json        see shape below
+      └── version.txt         "{version}\n{version_full}\n"
+
+``result.json`` key order is LOAD-BEARING — the harness reads it and the U5a
+regression tests pin it byte-for-byte. ``persona_id`` and ``scores`` are
+inserted only when supplied, at fixed positions, so every caller's output is
+byte-identical to the pre-extraction code::
+
+    base (CLI / voice):                with persona + scores (harness):
+      version                            version
+      version_full                       version_full
+                                         persona_id          ← inserted
+      termination_reason                 termination_reason
+      final_state                        final_state
+      audit_log                          audit_log
+                                         scores              ← inserted
+      error                              error
+
+The ``tag`` segment in the directory name is ``persona_id`` for the harness and
+absent for the CLI/voice (which have no persona). Millisecond timestamp + random
+suffix guarantee distinct dirs across concurrent runs within one UTC second
+(origin R11); the version segment guarantees two agent versions never collide
+(origin R10 / AE3).
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable, Mapping
+
+from sales_agent.core.conversation import CallResult
+from sales_agent.core.turn import Turn
+
+
+def make_run_dir(output_dir: Path, version: str, *, tag: str | None = None) -> Path:
+    """Create a fresh, non-overwriting run directory under ``output_dir``.
+
+    Name shape: ``{ts_ms}-{version}-{suffix}`` or, when ``tag`` is given,
+    ``{ts_ms}-{version}-{tag}-{suffix}``. The millisecond timestamp plus a 6-char
+    random suffix make collisions within the same UTC second effectively
+    impossible, so concurrent runs never crash on ``FileExistsError`` after
+    burning LLM tokens.
+    """
+    output_dir.mkdir(parents=True, exist_ok=True)
+    now = datetime.now(timezone.utc)
+    timestamp = now.strftime("%Y%m%dT%H%M%S") + f"_{now.microsecond // 1000:03d}Z"
+    suffix = secrets.token_hex(3)
+    stem = f"{timestamp}-{version}-{suffix}" if tag is None else f"{timestamp}-{version}-{tag}-{suffix}"
+    run_dir = output_dir / stem
+    run_dir.mkdir(parents=True, exist_ok=False)
+    return run_dir
+
+
+def build_result_payload(
+    result: CallResult,
+    *,
+    version: str,
+    version_full: str,
+    persona_id: str | None = None,
+    scores: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build the ``result.json`` payload with the canonical, fixed key order.
+
+    ``persona_id`` (harness) is inserted after ``version_full``; ``scores``
+    (harness) after ``audit_log``. Both are omitted when ``None`` — that is how
+    the CLI and voice paths get their base shape with no further branching.
+    """
+    payload: dict[str, Any] = {
+        "version": version,
+        "version_full": version_full,
+    }
+    if persona_id is not None:
+        payload["persona_id"] = persona_id
+    payload["termination_reason"] = result.termination_reason
+    payload["final_state"] = result.final_state.model_dump()
+    payload["audit_log"] = [event.model_dump() for event in result.audit_log]
+    if scores is not None:
+        payload["scores"] = dict(scores)
+    payload["error"] = result.error
+    return payload
+
+
+def write_artifacts(
+    run_dir: Path,
+    transcript: Iterable[Turn],
+    result_payload: Mapping[str, Any],
+    *,
+    version: str,
+    version_full: str,
+) -> None:
+    """Write ``transcript.jsonl``, ``result.json``, and ``version.txt``.
+
+    ``result_payload`` is written verbatim (build it with
+    :func:`build_result_payload`), so callers control the exact key order. JSON
+    formatting (``indent=2``, ``ensure_ascii=False``, trailing newline) is fixed
+    here so every caller's bytes match.
+    """
+    transcript_path = run_dir / "transcript.jsonl"
+    with transcript_path.open("w", encoding="utf-8") as fh:
+        for turn in transcript:
+            fh.write(turn.model_dump_json() + "\n")
+
+    (run_dir / "result.json").write_text(
+        json.dumps(result_payload, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+
+    (run_dir / "version.txt").write_text(
+        f"{version}\n{version_full}\n", encoding="utf-8"
+    )

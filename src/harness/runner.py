@@ -11,16 +11,13 @@ with ``persona_id`` and the deterministic ``scores`` block added to
 
 from __future__ import annotations
 
-import json
-import secrets
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 from harness.persona import Persona
 from harness.prospect import ProspectModel, build_prospect_callback
 from harness.scoring import Scorecard, score
+from sales_agent.artifacts import build_result_payload, make_run_dir, write_artifacts
 from sales_agent.core.conversation import (
     DEFAULT_MAX_TURNS,
     CallResult,
@@ -80,12 +77,18 @@ def run_synthetic_call(
     call_result = runner.run()
     scorecard = score(call_result, persona, prospect.disclosures)
 
-    run_dir = _make_run_dir(output_dir, version, persona.id)
-    _write_artifacts(
-        run_dir,
+    run_dir = make_run_dir(output_dir, version, tag=persona.id)
+    payload = build_result_payload(
         call_result,
-        scorecard,
+        version=version,
+        version_full=version_full,
         persona_id=persona.id,
+        scores=scorecard.model_dump(),
+    )
+    write_artifacts(
+        run_dir,
+        call_result.transcript,
+        payload,
         version=version,
         version_full=version_full,
     )
@@ -105,56 +108,3 @@ def _resolve_max_turns(explicit: int | None, persona: Persona) -> int:
     if persona.max_turns is not None:
         return persona.max_turns
     return DEFAULT_MAX_TURNS
-
-
-def _make_run_dir(output_dir: Path, version: str, persona_id: str) -> Path:
-    """Create a run directory tagged with both the agent version and persona ID.
-
-    Name shape: ``{ts_ms}-{version}-{persona_id}-{suffix}``. The millisecond
-    timestamp plus a random suffix guarantee distinct directories across runs
-    (origin R11) — including two runs of the same persona at the same version.
-    The version segment guarantees two different agent versions land in
-    different directories (origin R10, AE3).
-    """
-    output_dir.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(timezone.utc)
-    timestamp = now.strftime("%Y%m%dT%H%M%S") + f"_{now.microsecond // 1000:03d}Z"
-    suffix = secrets.token_hex(3)
-    run_dir = output_dir / f"{timestamp}-{version}-{persona_id}-{suffix}"
-    run_dir.mkdir(parents=True, exist_ok=False)
-    return run_dir
-
-
-def _write_artifacts(
-    run_dir: Path,
-    result: CallResult,
-    scorecard: Scorecard,
-    *,
-    persona_id: str,
-    version: str,
-    version_full: str,
-) -> None:
-    """Write transcript.jsonl, result.json (+ persona_id + scores), and version.txt."""
-    transcript_path = run_dir / "transcript.jsonl"
-    with transcript_path.open("w", encoding="utf-8") as fh:
-        for turn in result.transcript:
-            fh.write(turn.model_dump_json() + "\n")
-
-    result_payload: dict[str, Any] = {
-        "version": version,
-        "version_full": version_full,
-        "persona_id": persona_id,
-        "termination_reason": result.termination_reason,
-        "final_state": result.final_state.model_dump(),
-        "audit_log": [event.model_dump() for event in result.audit_log],
-        "scores": scorecard.model_dump(),
-        "error": result.error,
-    }
-    (run_dir / "result.json").write_text(
-        json.dumps(result_payload, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
-
-    (run_dir / "version.txt").write_text(
-        f"{version}\n{version_full}\n", encoding="utf-8"
-    )
