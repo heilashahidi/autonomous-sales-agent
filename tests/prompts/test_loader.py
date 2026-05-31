@@ -6,8 +6,10 @@ import pytest
 
 from sales_agent.prompts.loader import (
     KB_PLACEHOLDER,
+    PLAYBOOK_PLACEHOLDER,
     normalize,
     assemble_system_prompt,
+    normalized_bundle,
     normalized_prompt_and_kb,
 )
 
@@ -52,6 +54,29 @@ class TestAssembleSystemPrompt:
         prompt = assemble_system_prompt()
         assert "Alex" in prompt
 
+    def test_playbook_placeholder_is_replaced(self) -> None:
+        prompt = assemble_system_prompt()
+        assert PLAYBOOK_PLACEHOLDER not in prompt
+
+    def test_playbook_content_is_inlined(self) -> None:
+        prompt = assemble_system_prompt()
+        # A canonical heading from sales_methodology.md should appear inlined.
+        assert "Sales methodology" in prompt
+        assert "Handle objections by exploring, not rebutting" in prompt
+
+    def test_playbook_placeholder_optional_when_absent(self, monkeypatch, tmp_path) -> None:
+        # A template without the playbook placeholder still assembles (no playbook needed).
+        from sales_agent.prompts import loader
+
+        template = tmp_path / "t.md"
+        template.write_text("hi\n{{ KB_CONTENT }}\nbye\n", encoding="utf-8")
+        kb = tmp_path / "kb.md"
+        kb.write_text("facts\n", encoding="utf-8")
+        monkeypatch.setattr(loader, "_TEMPLATE_PATH", template)
+        monkeypatch.setattr(loader, "_KB_PATH", kb)
+        out = loader.assemble_system_prompt()
+        assert "facts" in out
+
     def test_assembled_prompt_under_context_window(self) -> None:
         # A coarse upper bound. Claude Sonnet 4.6's input context is well over 100k tokens
         # but the v0 prompt should be comfortably under 50k characters.
@@ -74,6 +99,22 @@ class TestNormalizedPromptAndKB:
         template2, kb2 = normalized_prompt_and_kb()
         assert template1 == template2
         assert kb1 == kb2
+
+
+class TestNormalizedBundle:
+    def test_returns_three_nonempty_strings(self) -> None:
+        template, kb, playbook = normalized_bundle()
+        assert all(isinstance(x, str) for x in (template, kb, playbook))
+        assert len(template) > 0 and len(kb) > 0
+        # The real repo has a playbook file, so its component is populated.
+        assert len(playbook) > 0
+
+    def test_playbook_empty_when_file_missing(self, monkeypatch, tmp_path) -> None:
+        from sales_agent.prompts import loader
+
+        monkeypatch.setattr(loader, "_PLAYBOOK_PATH", tmp_path / "no_playbook.md")
+        _, _, playbook = loader.normalized_bundle()
+        assert playbook == ""
 
 
 class TestAssemblerErrorPaths:

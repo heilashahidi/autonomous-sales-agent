@@ -76,6 +76,23 @@ class TestComputeVersionFromText:
         b = compute_version_from_text("Y", "X")
         assert a != b
 
+    def test_playbook_change_churns_hash(self) -> None:
+        # Editing the methodology must change the agent version so the harness can A/B it.
+        a = compute_version_from_text("template\n", "kb\n", "play A\n")
+        b = compute_version_from_text("template\n", "kb\n", "play B\n")
+        assert a != b
+
+    def test_adding_playbook_changes_hash(self) -> None:
+        # Same template+kb, with vs without a playbook layer, are different agents.
+        without = compute_version_from_text("template\n", "kb\n")
+        with_pb = compute_version_from_text("template\n", "kb\n", "methodology\n")
+        assert without != with_pb
+
+    def test_playbook_not_interchangeable_with_kb(self) -> None:
+        a = compute_version_from_text("t\n", "kb\n", "pb\n")
+        b = compute_version_from_text("t\n", "pb\n", "kb\n")
+        assert a != b
+
 
 class TestMissingSourceFiles:
     """R7: compute_agent_version must surface a clear error when source files are missing."""

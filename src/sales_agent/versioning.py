@@ -14,20 +14,20 @@ from __future__ import annotations
 
 import hashlib
 
-from sales_agent.prompts.loader import normalize, normalized_prompt_and_kb
+from sales_agent.prompts.loader import normalize, normalized_bundle
 
 
 HASH_TRUNCATION = 12
 
 
 def compute_agent_version(full: bool = False) -> str:
-    """Return the SHA256 over the normalized prompt + KB bundle.
+    """Return the SHA256 over the normalized prompt + KB + playbook bundle.
 
     Pass ``full=True`` for the 64-char hex digest; default returns the
     12-char prefix.
     """
-    template, kb = normalized_prompt_and_kb()
-    digest = _hash(template, kb)
+    template, kb, playbook = normalized_bundle()
+    digest = _hash(template, kb, playbook)
     return digest if full else digest[:HASH_TRUNCATION]
 
 
@@ -36,17 +36,22 @@ def compute_agent_version_full() -> str:
     return compute_agent_version(full=True)
 
 
-def compute_version_from_text(template_text: str, kb_text: str) -> str:
+def compute_version_from_text(
+    template_text: str, kb_text: str, playbook_text: str = ""
+) -> str:
     """Compute the truncated version from explicit text — primarily for tests.
 
     Applies the same normalization rule as ``compute_agent_version`` so cosmetic
-    edits (extra blank lines, trailing whitespace) leave the hash stable.
+    edits (extra blank lines, trailing whitespace) leave the hash stable. The
+    ``playbook_text`` component defaults to empty for callers that predate the
+    methodology layer.
     """
     template = normalize(template_text)
     kb = normalize(kb_text)
-    return _hash(template, kb)[:HASH_TRUNCATION]
+    playbook = normalize(playbook_text) if playbook_text else ""
+    return _hash(template, kb, playbook)[:HASH_TRUNCATION]
 
 
-def _hash(template: str, kb: str) -> str:
-    full = (template + "\n---\n" + kb).encode("utf-8")
+def _hash(template: str, kb: str, playbook: str = "") -> str:
+    full = (template + "\n---\n" + kb + "\n---\n" + playbook).encode("utf-8")
     return hashlib.sha256(full).hexdigest()
