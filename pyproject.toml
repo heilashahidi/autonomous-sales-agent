@@ -11,6 +11,11 @@ dependencies = [
     "langchain-core>=0.3",
     "langchain-openai>=0.2",
     "langchain-anthropic>=0.2",
+    # Voice (U5): OpenAI SDK for speech-to-text, ElevenLabs for TTS. Imported
+    # lazily inside the voice adapters, so the package imports and the fake-based
+    # suite run even if these are not installed.
+    "openai>=1.40",
+    "elevenlabs>=1.0",
 ]
 
 [project.optional-dependencies]
@@ -28,7 +33,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/sales_agent", "src/harness"]
+packages = ["src/sales_agent", "src/harness", "src/voice"]
 # Hatchling includes non-Python files inside packages by default; the agent's
 # markdown system prompt, KB, and sales-methodology playbook, plus the harness
 # prospect prompt, ship with the wheel automatically. The persona library lives
