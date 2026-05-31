@@ -28,6 +28,30 @@ the PRD-anchored framing and layer sequence.
 - [ ] **LangChain KB retriever / RAG** — move the KB from in-prompt to a
   LangChain retriever once it grows past ~20 chunks. Not needed at current scale.
 
+- [ ] **Voice: `stream-first-sentence` latency hybrid** — escalation lever from the
+  U5 perf decision. The voice cascade is LLM-bound at ~2-4s/turn because structured
+  output buffers the whole envelope (`text` is a tool-call arg, not streamable). If
+  the masked latency (filler + thinking indicator) feels slow in demo testing, add a
+  fast streaming plain-text completion that token-streams the first sentence into
+  ElevenLabs while the structured envelope completes in parallel, then reconcile.
+  Why: drops perceived first-audio toward sub-second. Cons: doubles LLM calls/turn,
+  adds spoken-vs-recorded drift risk (the exact thing the cascade avoided). Depends
+  on: U5 landed. See U5 perf section of the langchain-openai-voice plan. Effort M.
+
+- [ ] **Voice: WebRTC transport for cloud/production** — the demo uses WebSocket +
+  client-side VAD (no SDP/ICE, trivial on localhost). For a hosted/public demo, swap
+  to WebRTC behind the voice driver's transport interface: auto-timestamped audio,
+  jitter resistance, near-trivial playout/interruption. Why: lower latency + robust
+  barge-in over real networks. Depends on: cloud deploy (P2 above) + U5 landed. The
+  transport was kept swappable for exactly this. Effort M.
+
+- [ ] **Voice: multi-session concurrency hardening** — the U5 demo is single-session.
+  A thread blocked in `model.invoke()` can't be cancelled if the prospect hangs up
+  mid-LLM-call (it drains when the HTTP call returns). Fine for one session + a
+  chat-model timeout; under real volume it's a thread/connection leak. Add proper
+  cancellation / async LLM calls / a session pool before any multi-user hosting.
+  Depends on: cloud deploy. Effort M.
+
 ## P3 — follow-ups from prior work
 
 - [ ] **Promote the trial-structure KB fix** — variant D (experiment 001) showed
