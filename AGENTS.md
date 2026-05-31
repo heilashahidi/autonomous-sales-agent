@@ -6,7 +6,7 @@ Conventions for any AI coding agent working in this repo.
 
 - Python 3.12+, managed with `uv`.
 - Source under `src/sales_agent/`. Tests under `tests/`.
-- Anthropic Claude Sonnet 4.6 is the v0 LLM. The contract is a JSON envelope `{text, events, state_updates}` emitted via Structured Outputs.
+- Provider-agnostic via LangChain (`src/sales_agent/providers/chat.py`): OpenAI is the default, Anthropic the fallback — select with `--provider`. The contract is a JSON envelope `{text, events, state_updates}` emitted via tool-calling structured output (`build_structured_model`). OpenAI's strict json_schema mode rejects the events discriminated union, so the factory uses `method="function_calling"`.
 - The synthetic-prospect harness (separate plan, not yet built) imports the agent via the CLI in `src/sales_agent/cli.py`.
 
 ## How to iterate
