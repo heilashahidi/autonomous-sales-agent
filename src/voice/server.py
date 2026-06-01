@@ -33,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import queue
 import threading
 from pathlib import Path
@@ -260,5 +261,8 @@ def create_app(
     return app
 
 
-# Module-level app for `uvicorn voice.server:app`.
-app = create_app()
+# Module-level app for `uvicorn voice.server:app`. Silence timeout is env-tunable
+# (VOICE_SILENCE_TIMEOUT seconds) so a paused/quiet caller isn't re-prompted too soon.
+app = create_app(
+    silence_timeout=float(os.environ.get("VOICE_SILENCE_TIMEOUT", DEFAULT_SILENCE_TIMEOUT))
+)

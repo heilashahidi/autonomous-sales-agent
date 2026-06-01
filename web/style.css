@@ -7,6 +7,8 @@
   --ui:'Plus Jakarta Sans', system-ui, sans-serif; --display:'Fraunces', Georgia, serif;
 }
 *{box-sizing:border-box}
+/* author display: rules below would otherwise override the hidden attribute */
+[hidden]{display:none !important}
 body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font-family:var(--ui);
   -webkit-font-smoothing:antialiased;line-height:1.5;display:grid;place-items:start center}
 .app{width:100%;max-width:560px;padding:34px 22px 48px;display:flex;flex-direction:column;gap:8px}
@@ -75,6 +77,11 @@ body[data-state="ended"].outcome-escalated .orb{background:#EEF2FA;border-color:
 body[data-state="ended"].outcome-escalated .orb .check{color:var(--brand)}
 body[data-state="ended"].outcome-error .orb .check,body[data-state="ended"].outcome-ended .orb .check{display:none}
 body[data-state="ended"].outcome-error .orb .glyph.mic,body[data-state="ended"].outcome-ended .orb .glyph.mic{display:block;color:#9aa3b0}
+
+/* paused: mic muted, calm/dimmed orb */
+body.paused .orb{opacity:.55;filter:grayscale(.3)}
+body.paused .orb .rings{display:none}
+body.paused .dot{background:#C2CAD6 !important;animation:none !important}
 
 /* CTA */
 .cta{display:flex;justify-content:center;margin-top:8px}

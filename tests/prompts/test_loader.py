@@ -52,7 +52,7 @@ class TestAssembleSystemPrompt:
 
     def test_persona_name_present(self) -> None:
         prompt = assemble_system_prompt()
-        assert "Alex" in prompt
+        assert "Hallie" in prompt
 
     def test_playbook_placeholder_is_replaced(self) -> None:
         prompt = assemble_system_prompt()

@@ -10,9 +10,12 @@
   "use strict";
 
   // --- tunables ---
-  const SPEECH_RMS = 0.025;   // mic energy above this = speech
-  const SILENCE_MS = 900;     // silence this long ends an utterance
-  const MIN_SPEECH_MS = 250;  // shorter than this = noise, ignored
+  const SPEECH_RMS = 0.025;     // energy above this starts/continues capture
+  const CONFIRM_RMS = 0.05;     // an utterance must PEAK above this to count as real
+  const MIN_VOICED_FRAMES = 5;  // and have at least this many voiced frames
+  const SILENCE_MS = 1500;      // silence this long ends an utterance (room for natural pauses)
+  const MIN_SPEECH_MS = 400;    // shorter than this = noise, ignored
+  const DEBUG = false;          // live mic meter + console logs (flip true to tune VAD)
   const WS_URL = (location.protocol === "https:" ? "wss" : "ws") + "://" + location.host + "/voice";
 
   const CAPS = {
@@ -20,7 +23,7 @@
     connecting: ["Connecting…", ""],
     listening:  ["Go ahead, I'm listening", "tap to pause"],
     thinking:   ["One sec, let me pull that up…", ""],
-    speaking:   ["Hallie is speaking", "tap or talk to interrupt"],
+    speaking:   ["Hallie is speaking", "tap to interrupt"],
     needmic:    ["Microphone needed", ""],
     error:      ["Something went wrong", ""],
   };
@@ -50,7 +53,7 @@
   let state = "idle";
   let ws = null, stream = null, audioCtx = null, analyser = null, vadBuf = null, rafId = 0;
   let recorder = null, recChunks = [], recording = false, silenceTimer = null, speechStartedAt = 0;
-  let liveTurnEl = null;
+  let liveTurnEl = null, paused = false, uttPeak = 0, voicedFrames = 0;
 
   function setState(s) {
     state = s;
@@ -106,6 +109,7 @@
         } catch (e) {}
       }
     },
+    isPlaying() { return !!(this.audio && !this.audio.paused && !this.audio.ended); },
     stop() {
       try { if (this.audio) this.audio.pause(); } catch (e) {}
       try { if (this.sb && this.ms && this.ms.readyState === "open") this.sb.abort(); } catch (e) {}
@@ -127,8 +131,8 @@
     if (typeof ev.data !== "string") { Player.push(new Uint8Array(ev.data)); return; }
     let msg; try { msg = JSON.parse(ev.data); } catch (e) { return; }
     switch (msg.type) {
-      case "listening": liveTurnEl = null; setState("listening"); break;
-      case "speaking_start": setState("speaking"); Player.start(); break;
+      case "listening": liveTurnEl = null; clearPause(); setState("listening"); break;
+      case "speaking_start": clearPause(); setState("speaking"); Player.start(); break;
       case "speaking_end": Player.end(); break;
       case "transcript": addTurn(msg.role, msg.text); break;
       case "done": handleDone(msg); break;
@@ -140,10 +144,12 @@
   // --- mic capture + VAD ---
   function setupAudio() {
     audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
     const src = audioCtx.createMediaStreamSource(stream);
     analyser = audioCtx.createAnalyser(); analyser.fftSize = 1024;
     vadBuf = new Uint8Array(analyser.fftSize);
     src.connect(analyser);
+    if (DEBUG) console.log("[voice] mic ready, ctx=", audioCtx.state);
     tickVAD();
   }
 
@@ -154,11 +160,13 @@
       for (let i = 0; i < vadBuf.length; i++) { const v = (vadBuf[i] - 128) / 128; sum += v * v; }
       const rms = Math.sqrt(sum / vadBuf.length);
       const loud = rms > SPEECH_RMS;
-      if (loud) {
-        if (!recording && (state === "listening" || state === "speaking")) {
-          if (state === "speaking") bargeIn();
-          startUtterance();
-        }
+      if (DEBUG) updateMeter(rms);
+      if (recording) { uttPeak = Math.max(uttPeak, rms); if (loud) voicedFrames++; }
+      // Only capture when Hallie is silent (no echo of her own voice) and not paused.
+      // Voice barge-in is off (would catch the echo); tap the orb to interrupt instead.
+      const canCapture = state === "listening" && !paused && !Player.isPlaying();
+      if (loud && canCapture) {
+        if (!recording) startUtterance();
         if (recording && silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
       } else if (recording && !silenceTimer) {
         silenceTimer = setTimeout(endUtterance, SILENCE_MS);
@@ -167,10 +175,29 @@
     rafId = requestAnimationFrame(tickVAD);
   }
 
+  // --- debug HUD: live mic level so we can tune VAD during bring-up ---
+  let _hud = null, _peak = 0;
+  function updateMeter(rms) {
+    if (!_hud) {
+      _hud = document.createElement("div");
+      _hud.style.cssText = "position:fixed;left:10px;bottom:10px;font:12px/1.4 monospace;background:#16264A;color:#F5B700;padding:8px 10px;border-radius:8px;z-index:9999;white-space:pre";
+      document.body.appendChild(_hud);
+    }
+    _peak = Math.max(_peak * 0.95, rms);
+    const bars = "#".repeat(Math.min(30, Math.round(rms * 400)));
+    _hud.textContent =
+      `mic ${rms.toFixed(3)} (peak ${_peak.toFixed(3)})\n` +
+      `start ${SPEECH_RMS}  confirm ${CONFIRM_RMS}\n` +
+      `state ${state}  rec ${recording}  playing ${Player.isPlaying()}\n` +
+      (recording ? `utt-peak ${uttPeak.toFixed(3)} voiced ${voicedFrames}\n` : "") +
+      bars;
+  }
+
   function startUtterance() {
     try { recorder = new MediaRecorder(stream, { mimeType: "audio/webm" }); }
     catch (e) { try { recorder = new MediaRecorder(stream); } catch (e2) { return; } }
     recChunks = []; recording = true; speechStartedAt = performance.now();
+    uttPeak = 0; voicedFrames = 0;
     recorder.ondataavailable = (e) => { if (e.data && e.data.size) recChunks.push(e.data); };
     recorder.onstop = finishUtterance;
     recorder.start();
@@ -182,17 +209,48 @@
   }
 
   async function finishUtterance() {
-    const tooShort = performance.now() - speechStartedAt < MIN_SPEECH_MS;
+    const dur = performance.now() - speechStartedAt;
     const blob = new Blob(recChunks, { type: "audio/webm" });
     recChunks = [];
-    if (tooShort || blob.size < 1200) return; // noise — keep listening
+    if (DEBUG) console.log(`[voice] utterance: ${Math.round(dur)}ms, ${blob.size}B, peak ${uttPeak.toFixed(3)}, voiced ${voicedFrames}`);
+    // Gate: real speech is long enough, peaks like speech, and has sustained voiced
+    // frames. This is what stops near-silent blips from reaching STT and getting
+    // hallucinated into "thank you" / "谢谢".
+    if (dur < MIN_SPEECH_MS || uttPeak < CONFIRM_RMS || voicedFrames < MIN_VOICED_FRAMES || blob.size < 1200) {
+      if (DEBUG) console.log("[voice] dropped (not confident speech) — keep listening");
+      return;
+    }
     try {
       const buf = await blob.arrayBuffer();
-      if (ws && ws.readyState === WebSocket.OPEN) { ws.send(buf); send({ type: "end_of_utterance" }); setState("thinking"); }
-    } catch (e) {}
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(buf); send({ type: "end_of_utterance" }); setState("thinking");
+        if (DEBUG) console.log("[voice] sent utterance + end_of_utterance");
+      }
+    } catch (e) { if (DEBUG) console.log("[voice] send failed", e); }
   }
 
   function bargeIn() { send({ type: "interrupt" }); Player.stop(); }
+
+  // Pause = mute the mic so Hallie isn't listening; tap again to resume.
+  function togglePause() {
+    paused = !paused;
+    if (stream) stream.getAudioTracks().forEach((t) => { t.enabled = !paused; });
+    if (paused) {
+      if (recording) endUtterance();
+      body.classList.add("paused");
+      cap.firstChild.textContent = "Paused"; capsub.textContent = "tap to resume";
+      statusText.textContent = "Paused";
+    } else {
+      clearPause();
+    }
+  }
+  function clearPause() {
+    if (!paused) return;
+    paused = false;
+    if (stream) stream.getAudioTracks().forEach((t) => { t.enabled = true; });
+    body.classList.remove("paused");
+    if (CAPS[state]) { cap.firstChild.textContent = CAPS[state][0]; capsub.textContent = CAPS[state][1]; }
+  }
 
   // --- terminal / notices ---
   function handleDone(msg) {
@@ -239,7 +297,11 @@
   async function startVoice() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { showNeedMic(); ensureConnected(); return; }
     setState("connecting");
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    }
     catch (e) { showNeedMic(); ensureConnected(); return; }
     ensureConnected();
     setupAudio();
@@ -256,6 +318,7 @@
   orb.addEventListener("click", () => {
     if (state === "idle") startVoice();
     else if (state === "speaking") bargeIn();
+    else if (state === "listening" || paused) togglePause();
   });
   toggleType.addEventListener("click", () => { typebar.hidden = false; typeInput.focus(); });
   typebar.addEventListener("submit", (e) => {
