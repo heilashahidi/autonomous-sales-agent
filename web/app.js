@@ -231,26 +231,27 @@
 
   function bargeIn() { send({ type: "interrupt" }); Player.stop(); }
 
-  // Pause = mute the mic so Hallie isn't listening; tap again to resume.
+  // Pause = silence BOTH directions: mute the mic AND stop Hallie's playback
+  // (her buffered audio can still be tailing when we hit 'listening'). Tap to resume.
   function togglePause() {
-    paused = !paused;
-    if (stream) stream.getAudioTracks().forEach((t) => { t.enabled = !paused; });
-    if (paused) {
-      if (recording) endUtterance();
-      body.classList.add("paused");
-      cap.firstChild.textContent = "Paused"; capsub.textContent = "tap to resume";
-      statusText.textContent = "Paused";
-    } else {
-      clearPause();
-    }
+    if (paused) { resumeFromPause(); return; }
+    paused = true;
+    if (recording) endUtterance();
+    if (stream) stream.getAudioTracks().forEach((t) => { t.enabled = false; });
+    Player.stop();
+    body.classList.add("paused");
+    cap.firstChild.textContent = "Paused"; capsub.textContent = "tap to resume";
+    statusText.textContent = "Paused";
   }
-  function clearPause() {
-    if (!paused) return;
+  function resumeFromPause() {
     paused = false;
     if (stream) stream.getAudioTracks().forEach((t) => { t.enabled = true; });
     body.classList.remove("paused");
     if (CAPS[state]) { cap.firstChild.textContent = CAPS[state][0]; capsub.textContent = CAPS[state][1]; }
+    statusText.textContent = STATUS[state] || "";
   }
+  // Called when a server message moves us to a new turn — drop any pause cleanly.
+  function clearPause() { if (paused) resumeFromPause(); }
 
   // --- terminal / notices ---
   function handleDone(msg) {
