@@ -72,8 +72,10 @@ class _FakeTranscriptions:
     text: str
     calls: list[dict[str, Any]] = field(default_factory=list)
 
-    def create(self, *, model: str, file: Any) -> Any:
-        self.calls.append({"model": model, "filename": getattr(file, "name", None)})
+    def create(self, *, model: str, file: Any, language: str | None = None) -> Any:
+        self.calls.append(
+            {"model": model, "filename": getattr(file, "name", None), "language": language}
+        )
 
         class _Resp:
             pass

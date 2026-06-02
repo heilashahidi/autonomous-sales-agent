@@ -28,6 +28,16 @@ class TestOpenAITranscriber:
         OpenAITranscriber(client=client).transcribe(b"x")
         assert client.audio.transcriptions.calls[0]["model"] == DEFAULT_STT_MODEL
 
+    def test_defaults_to_english_to_curb_hallucinations(self) -> None:
+        client = FakeOpenAIClient()
+        OpenAITranscriber(client=client).transcribe(b"x")
+        assert client.audio.transcriptions.calls[0]["language"] == "en"
+
+    def test_language_can_be_disabled(self) -> None:
+        client = FakeOpenAIClient()
+        OpenAITranscriber(language=None, client=client).transcribe(b"x")
+        assert client.audio.transcriptions.calls[0]["language"] is None
+
     def test_satisfies_protocol(self) -> None:
         assert isinstance(OpenAITranscriber(client=FakeOpenAIClient()), Transcriber)
 

@@ -128,11 +128,14 @@
   }
 
   function onMessage(ev) {
-    if (typeof ev.data !== "string") { Player.push(new Uint8Array(ev.data)); return; }
+    // While paused, swallow incoming audio so Hallie can't play over a pause
+    // (e.g. the server's silence re-prompt). Only the user tapping resume un-pauses.
+    if (typeof ev.data !== "string") { if (!paused) Player.push(new Uint8Array(ev.data)); return; }
     let msg; try { msg = JSON.parse(ev.data); } catch (e) { return; }
+    if (paused && msg.type !== "done") return;  // pause is sticky; let the call's end through
     switch (msg.type) {
-      case "listening": liveTurnEl = null; clearPause(); setState("listening"); break;
-      case "speaking_start": clearPause(); setState("speaking"); Player.start(); break;
+      case "listening": liveTurnEl = null; setState("listening"); break;
+      case "speaking_start": setState("speaking"); Player.start(); break;
       case "speaking_end": Player.end(); break;
       case "transcript": addTurn(msg.role, msg.text); break;
       case "done": handleDone(msg); break;
@@ -250,13 +253,14 @@
     if (CAPS[state]) { cap.firstChild.textContent = CAPS[state][0]; capsub.textContent = CAPS[state][1]; }
     statusText.textContent = STATUS[state] || "";
   }
-  // Called when a server message moves us to a new turn — drop any pause cleanly.
-  function clearPause() { if (paused) resumeFromPause(); }
 
   // --- terminal / notices ---
   function handleDone(msg) {
     teardownCapture();
-    Player.stop();
+    // Do NOT stop playback here: the server sends `done` right after sending the
+    // final audio bytes, but the browser is still PLAYING them. Stopping would chop
+    // off Hallie's closing line (e.g. the booking confirmation). The buffered audio
+    // finishes on its own while the terminal card shows. (Errors carry no audio.)
     const t = TERMINAL[msg.termination_reason] || TERMINAL.prospect_ended;
     body.className = "outcome-" + t.cls;
     setState("ended");

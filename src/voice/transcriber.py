@@ -48,10 +48,12 @@ class OpenAITranscriber:
         self,
         *,
         model: str = DEFAULT_STT_MODEL,
+        language: str | None = "en",
         api_key: str | None = None,
         client: Any | None = None,
     ) -> None:
         self._model = model
+        self._language = language
         self._api_key = api_key
         self._client = client
 
@@ -70,5 +72,11 @@ class OpenAITranscriber:
         # so set it explicitly from the caller's container hint.
         buffer = io.BytesIO(audio)
         buffer.name = filename
-        response = client.audio.transcriptions.create(model=self._model, file=buffer)
+        # Pin the language (default English). Auto-detect on near-silent audio is the
+        # main source of foreign-language hallucinations ("谢谢", "Sofort", Georgian);
+        # forcing the language suppresses them and stops the agent offering to switch.
+        kwargs: dict[str, Any] = {"model": self._model, "file": buffer}
+        if self._language:
+            kwargs["language"] = self._language
+        response = client.audio.transcriptions.create(**kwargs)
         return response.text
