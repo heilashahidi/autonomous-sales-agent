@@ -4,10 +4,11 @@ Conventions for any AI coding agent working in this repo.
 
 ## Project shape
 
-- Python 3.12+, managed with `uv`.
-- Source under `src/sales_agent/`. Tests under `tests/`.
+- Python 3.11+ (venv + pip; `pip install -e .`).
+- Source under `src/sales_agent/` (agent), `src/harness/` (synthetic-prospect eval), `src/voice/` (voice layer). Tests under `tests/`. Voice demo front-end under `web/`.
 - Provider-agnostic via LangChain (`src/sales_agent/providers/chat.py`): OpenAI is the default, Anthropic the fallback — select with `--provider`. The contract is a JSON envelope `{text, events, state_updates}` emitted via tool-calling structured output (`build_structured_model`). OpenAI's strict json_schema mode rejects the events discriminated union, so the factory uses `method="function_calling"`.
-- The synthetic-prospect harness (separate plan, not yet built) imports the agent via the CLI in `src/sales_agent/cli.py`.
+- The synthetic-prospect harness is built (`src/harness/`); it drives the agent's real `ConversationRunner` with an LLM-played persona and scores each call deterministically.
+- The voice layer (`src/voice/`) is a cascade adapter around the unchanged text agent: STT → `run_turn` → ElevenLabs TTS over a FastAPI WebSocket. See `ARCHITECTURE.md`.
 
 ## How to iterate
 
