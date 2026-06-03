@@ -1,0 +1,114 @@
+/* Brand tokens from DESIGN.md. This is the one legitimate "SaaS dashboard" surface
+   (the anti-dashboard rule there governs the voice screen); it reuses the navy/gold
+   system so the two surfaces feel like one product. Gold stays graphic-only. */
+:root {
+  --bg: #f6f8fc;
+  --surface: #ffffff;
+  --ink: #152648;
+  --ink-soft: #5c6b85;
+  --line: #e4e8f0;
+  --brand: #16264a;
+  --brand-2: #27407b;
+  --accent: #f5b700;
+  --accent-weak: #fef4d0;
+  --danger: #b23a2e;
+  --good: #1f7a4d;
+  --radius: 18px;
+  --shadow: 0 1px 2px rgba(21, 38, 72, 0.05), 0 10px 30px rgba(21, 38, 72, 0.08);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: "Plus Jakarta Sans", sans-serif;
+  font-size: 16px;
+  line-height: 1.45;
+}
+
+a { color: var(--brand-2); }
+
+.wrap { max-width: 1140px; margin: 0 auto; padding: 32px 24px 80px; }
+
+header.masthead { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-bottom: 8px; }
+header.masthead h1 {
+  font-family: "Fraunces", serif;
+  font-weight: 600;
+  font-size: 30px;
+  margin: 0;
+  color: var(--ink);
+}
+header.masthead .sub { color: var(--ink-soft); }
+.refresh {
+  margin-left: auto;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--brand-2);
+  border-radius: 999px;
+  padding: 8px 16px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  min-height: 40px;
+}
+.refresh:hover { border-color: var(--brand-2); }
+
+.section-title {
+  font-family: "Fraunces", serif;
+  font-weight: 600;
+  font-size: 20px;
+  margin: 36px 0 14px;
+}
+
+/* KPI cards */
+.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; }
+.kpi-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 18px 20px;
+}
+.kpi-card .label { color: var(--ink-soft); font-weight: 600; font-size: 13px; letter-spacing: 0.02em; text-transform: uppercase; }
+.kpi-card .value { font-family: "Fraunces", serif; font-size: 34px; font-weight: 600; margin: 6px 0 2px; }
+.kpi-card .detail { color: var(--ink-soft); font-size: 14px; }
+
+/* Bars inside the per-version table */
+.bar { position: relative; height: 8px; border-radius: 999px; background: var(--line); overflow: hidden; min-width: 80px; }
+.bar > span { position: absolute; inset: 0 auto 0 0; background: var(--accent); border-radius: 999px; }
+
+table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow); }
+th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--line); font-size: 14px; vertical-align: middle; }
+th { color: var(--ink-soft); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: 0.02em; background: #fbfcfe; }
+tbody tr:last-child td { border-bottom: none; }
+tbody tr.clickable { cursor: pointer; }
+tbody tr.clickable:hover { background: #fafbff; }
+code.ver { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; color: var(--brand-2); }
+
+/* Outcome + boolean badges */
+.badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; line-height: 1.6; }
+.badge.booked { background: #e6f3ec; color: var(--good); }
+.badge.escalated { background: var(--accent-weak); color: #8a6d00; }
+.badge.prospect_ended, .badge.max_turns { background: #eef1f7; color: var(--ink-soft); }
+.badge.agent_error { background: #f7e6e3; color: var(--danger); }
+.badge.returning { background: #e9edf8; color: var(--brand-2); }
+.tick { color: var(--good); font-weight: 700; }
+.cross { color: var(--ink-soft); }
+
+.empty { background: var(--surface); border: 1px dashed var(--line); border-radius: var(--radius); padding: 40px; text-align: center; color: var(--ink-soft); }
+.muted { color: var(--ink-soft); }
+
+/* Call detail drawer */
+.drawer-backdrop { position: fixed; inset: 0; background: rgba(21, 38, 72, 0.28); display: flex; justify-content: flex-end; z-index: 10; }
+.drawer { width: min(560px, 94vw); height: 100%; background: var(--surface); box-shadow: -10px 0 40px rgba(21, 38, 72, 0.18); padding: 24px 26px; overflow-y: auto; }
+.drawer h2 { font-family: "Fraunces", serif; font-weight: 600; margin: 0 0 4px; font-size: 22px; }
+.drawer .close { float: right; border: none; background: none; font-size: 22px; cursor: pointer; color: var(--ink-soft); }
+.turn { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.turn .role { font-weight: 700; font-size: 12px; text-transform: uppercase; letter-spacing: 0.03em; }
+.turn .role.agent { color: var(--brand-2); }
+.turn .role.prospect { color: var(--ink-soft); }
+.decisions { margin: 6px 0 18px; padding: 14px 16px; background: #fbfcfe; border: 1px solid var(--line); border-radius: 12px; }
+.decision { font-size: 13px; padding: 3px 0; }
+.decision .kind { font-weight: 600; color: var(--brand-2); }
