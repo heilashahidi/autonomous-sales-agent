@@ -68,6 +68,7 @@ def run_turn(
     *,
     system_prompt: str,
     transcript_window: int = 20,
+    prior_transcript: list[Turn] | None = None,
 ) -> Envelope:
     """Execute one agent turn.
 
@@ -79,6 +80,10 @@ def run_turn(
         system_prompt: Assembled system prompt from prompts.loader.
         transcript_window: Keep at most this many recent turns in the user message
             (older turns are truncated; a marker line preserves count).
+        prior_transcript: Turns carried over from EARLIER calls with this lead
+            (cross-call memory). Rendered as a separate ``<prior_call_history>``
+            block so the agent has continuity without polluting the current call's
+            turn indices. ``None``/empty for a first-time lead.
 
     Returns:
         Validated ``Envelope``.
@@ -87,7 +92,9 @@ def run_turn(
         EnvelopeGenerationError: when the model produces schema-violating output
             after ``MAX_VALIDATION_RETRIES`` attempts, or the provider call fails.
     """
-    user_message = _assemble_user_message(prospect_turn, state, transcript, transcript_window)
+    user_message = _assemble_user_message(
+        prospect_turn, state, transcript, transcript_window, prior_transcript
+    )
     messages: list[BaseMessage] = [
         SystemMessage(content=system_prompt),
         HumanMessage(content=user_message),
@@ -141,6 +148,7 @@ def _assemble_user_message(
     state: AgentState,
     transcript: list[Turn],
     transcript_window: int,
+    prior_transcript: list[Turn] | None = None,
 ) -> str:
     """Build the user message body. Never echo conversation history inside a JSON field."""
     state_snapshot = state.model_dump_json(indent=2)
@@ -164,7 +172,20 @@ def _assemble_user_message(
     else:
         latest_block = prospect_turn
 
+    # Cross-call memory: prior calls render as their own block, ahead of this call's
+    # state + transcript, so the agent has continuity ("when we last spoke...") and
+    # the state snapshot already reflects what those calls captured (skip-when-known).
+    prior_block = ""
+    if prior_transcript:
+        prior_rendered = _render_transcript(prior_transcript, transcript_window)
+        prior_block = (
+            "History carried over from earlier call(s) with this same lead. Use it for "
+            "continuity and do NOT re-ask for facts already in <state>:\n"
+            f"<prior_call_history>\n{prior_rendered}\n</prior_call_history>\n\n"
+        )
+
     return (
+        f"{prior_block}"
         "Current agent state (cumulative knowledge so far):\n"
         f"<state>\n{state_snapshot}\n</state>\n\n"
         "Conversation transcript so far:\n"

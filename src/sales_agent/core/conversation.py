@@ -94,7 +94,12 @@ class ConversationRunner:
       5. ``prospect_callback`` returned ``None`` → ``prospect_ended``.
       6. ``next_turn_index >= max_turns`` → ``max_turns``.
 
-    State starts empty on every ``run()`` call (origin R12: no cross-call memory).
+    State starts empty on every ``run()`` call UNLESS ``initial_state`` is supplied
+    (cross-call memory: a returning lead is seeded from
+    ``sales_agent.memory.seed_state_from_record``). ``prior_transcript`` carries the
+    earlier call's turns into the prompt as context without joining this call's
+    transcript. Both default to empty, so the harness/CLI/voice paths that pass
+    nothing behave exactly as before (the origin-R12 single-call semantics).
     """
 
     def __init__(
@@ -104,6 +109,8 @@ class ConversationRunner:
         model: EnvelopeModel,
         max_turns: int = DEFAULT_MAX_TURNS,
         on_agent_turn: OnAgentTurn | None = None,
+        initial_state: AgentState | None = None,
+        prior_transcript: list[Turn] | None = None,
     ) -> None:
         if max_turns < 1:
             raise ValueError(f"max_turns must be >= 1, got {max_turns}")
@@ -112,9 +119,11 @@ class ConversationRunner:
         self.model = model
         self.max_turns = max_turns
         self.on_agent_turn = on_agent_turn
+        self.initial_state = initial_state
+        self.prior_transcript = prior_transcript
 
     def run(self) -> CallResult:
-        state = AgentState()
+        state = self.initial_state.model_copy(deep=True) if self.initial_state else AgentState()
         transcript: list[Turn] = []
         audit_log: list[Event] = []
         next_turn_index = 0
@@ -233,6 +242,7 @@ class ConversationRunner:
                 transcript,
                 self.model,
                 system_prompt=self.system_prompt,
+                prior_transcript=self.prior_transcript,
             )
         except EnvelopeGenerationError as exc:
             logger.warning("EnvelopeGenerationError at turn_index=%d", turn_index)

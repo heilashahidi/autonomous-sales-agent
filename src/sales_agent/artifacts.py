@@ -72,12 +72,17 @@ def build_result_payload(
     version_full: str,
     persona_id: str | None = None,
     scores: Mapping[str, Any] | None = None,
+    lead_id: str | None = None,
+    prior_call_count: int | None = None,
 ) -> dict[str, Any]:
     """Build the ``result.json`` payload with the canonical, fixed key order.
 
     ``persona_id`` (harness) is inserted after ``version_full``; ``scores``
-    (harness) after ``audit_log``. Both are omitted when ``None`` — that is how
-    the CLI and voice paths get their base shape with no further branching.
+    (harness) after ``audit_log``. ``lead_id`` / ``prior_call_count`` (cross-call
+    memory) are inserted after ``persona_id`` when supplied — they let the dashboard
+    flag returning-lead calls. Every optional field is omitted when ``None``, so the
+    CLI / voice / harness paths that pass nothing get their exact prior bytes (the
+    U5a byte-for-byte regression tests rely on this).
     """
     payload: dict[str, Any] = {
         "version": version,
@@ -85,6 +90,10 @@ def build_result_payload(
     }
     if persona_id is not None:
         payload["persona_id"] = persona_id
+    if lead_id is not None:
+        payload["lead_id"] = lead_id
+    if prior_call_count is not None:
+        payload["prior_call_count"] = prior_call_count
     payload["termination_reason"] = result.termination_reason
     payload["final_state"] = result.final_state.model_dump()
     payload["audit_log"] = [event.model_dump() for event in result.audit_log]

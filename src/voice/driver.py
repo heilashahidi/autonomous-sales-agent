@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Iterable, Protocol, runtime_checkable
 
 from sales_agent.contracts.envelope import Envelope
+from sales_agent.contracts.state import AgentState
 from sales_agent.core.conversation import (
     CallResult,
     ConversationRunner,
@@ -110,6 +111,10 @@ class VoiceDriver:
     # "you" (prospect, post-STT) and "hallie" (agent, the envelope text). Best-effort:
     # a failed send is logged, never ends the call.
     on_transcript: Callable[[str, str], None] | None = None
+    # Cross-call memory seed (set by the server from a returning lead's record).
+    # Both default to None → first-time-lead behavior, unchanged.
+    initial_state: AgentState | None = None
+    prior_transcript: list[Turn] | None = None
 
     playbacks: list[TurnPlayback] = field(default_factory=list, init=False)
 
@@ -121,6 +126,8 @@ class VoiceDriver:
             model=self.model,
             max_turns=self.max_turns,
             on_agent_turn=self._on_agent_turn,
+            initial_state=self.initial_state,
+            prior_transcript=self.prior_transcript,
         )
         return runner.run()
 

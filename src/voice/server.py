@@ -46,6 +46,12 @@ from sales_agent.artifacts import build_result_payload, make_run_dir, write_arti
 from sales_agent.contracts.envelope import Envelope
 from sales_agent.core.conversation import CallResult
 from sales_agent.core.turn import EnvelopeModel, Turn
+from sales_agent.memory import (
+    FileMemoryStore,
+    prior_turns_as_turns,
+    record_after_call,
+    seed_state_from_record,
+)
 from sales_agent.prompts.loader import assemble_system_prompt
 from sales_agent.providers.chat import build_structured_model
 from sales_agent.versioning import compute_agent_version
@@ -151,13 +157,23 @@ def create_app(
     speaker_factory: Callable[[], Speaker] | None = None,
     output_dir: Path = DEFAULT_OUTPUT_DIR,
     silence_timeout: float = DEFAULT_SILENCE_TIMEOUT,
+    memory_store: FileMemoryStore | None = None,
 ) -> FastAPI:
-    """Build the voice app. Factories are injectable so tests supply fakes."""
+    """Build the voice app. Factories are injectable so tests supply fakes.
+
+    ``memory_store`` backs cross-call memory: a ``/voice?lead_id=...`` connection
+    loads that lead's prior state/transcript before the call and saves the updated
+    record after. Defaults to a ``FileMemoryStore`` under ``runs/memory``; a call
+    with no ``lead_id`` is anonymous and never touches memory.
+    """
     app = FastAPI(title="Nerdy voice sales agent (demo)")
+    store = memory_store or FileMemoryStore()
 
     @app.websocket("/voice")
     async def voice_endpoint(ws: WebSocket) -> None:  # pragma: no cover - exercised via TestClient
         await ws.accept()
+        lead_id = ws.query_params.get("lead_id") or None
+        prior_record = store.load(lead_id) if lead_id else None
         loop = asyncio.get_running_loop()
         inbound: "queue.Queue[Any]" = queue.Queue()
         interrupt = threading.Event()
@@ -191,6 +207,8 @@ def create_app(
             model=model,
             system_prompt=assemble_system_prompt(),
             on_transcript=send_transcript,
+            initial_state=seed_state_from_record(prior_record) if prior_record else None,
+            prior_transcript=prior_turns_as_turns(prior_record) if prior_record else None,
         )
 
         async def reader() -> None:
@@ -229,7 +247,15 @@ def create_app(
             reader_task.cancel()
 
         run_dir = make_run_dir(output_dir, version)
-        payload = build_result_payload(result, version=version, version_full=version_full)
+        payload = build_result_payload(
+            result,
+            version=version,
+            version_full=version_full,
+            lead_id=lead_id,
+            prior_call_count=(prior_record.call_count if prior_record else 0)
+            if lead_id
+            else None,
+        )
         rows = merge_spoken_text(result.transcript, driver.playbacks)
         write_artifacts(
             run_dir,
@@ -239,6 +265,8 @@ def create_app(
             version_full=version_full,
             transcript_rows=rows,
         )
+        if lead_id:
+            store.save(record_after_call(prior_record, lead_id, result))
         try:
             await ws.send_json(
                 {

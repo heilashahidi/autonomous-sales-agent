@@ -26,6 +26,12 @@ from sales_agent.core.conversation import (
     DEFAULT_MAX_TURNS,
 )
 from sales_agent.core.turn import EnvelopeModel, Turn
+from sales_agent.memory import (
+    FileMemoryStore,
+    prior_turns_as_turns,
+    record_after_call,
+    seed_state_from_record,
+)
 from sales_agent.contracts.envelope import Envelope
 from sales_agent.prompts.loader import assemble_system_prompt
 from sales_agent.providers.chat import build_structured_model
@@ -107,6 +113,19 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Provider API key. Defaults to the provider's conventional env var.",
     )
+    run_parser.add_argument(
+        "--lead-id",
+        default=None,
+        help="Lead identifier for cross-call memory. When set, prior discovery + "
+        "transcript for this lead are loaded before the call and saved after, so a "
+        "returning lead is not re-asked for facts it already gave.",
+    )
+    run_parser.add_argument(
+        "--memory-dir",
+        type=Path,
+        default=None,
+        help="Directory for per-lead memory files (default: runs/memory).",
+    )
 
     sub.add_parser("version", help="Print the current agent version hash and exit")
 
@@ -123,19 +142,46 @@ def _cmd_run(args: argparse.Namespace, *, model_factory: ModelFactory) -> int:
     version_full = compute_agent_version(full=True)
     version = version_full[:12]
 
+    # Cross-call memory: load this lead's prior state/transcript (if any) and seed
+    # the runner so it skips already-answered discovery and has conversational
+    # continuity. No --lead-id → single-call semantics, unchanged.
+    lead_id = args.lead_id
+    store = None
+    prior_record = None
+    if lead_id:
+        store = FileMemoryStore(args.memory_dir) if args.memory_dir else FileMemoryStore()
+        prior_record = store.load(lead_id)
+
     runner = ConversationRunner(
         prospect_callback=_make_scripted_callback(script),
         system_prompt=assemble_system_prompt(),
         model=model,
         max_turns=args.max_turns,
+        initial_state=seed_state_from_record(prior_record) if prior_record else None,
+        prior_transcript=prior_turns_as_turns(prior_record) if prior_record else None,
     )
+    if prior_record:
+        print(
+            f"Loaded memory for lead {lead_id!r}: "
+            f"{prior_record.call_count} prior call(s), "
+            f"carried discovery={prior_record.discovery.model_dump(exclude_none=True)}"
+        )
 
     result = runner.run()
     run_dir = make_run_dir(args.output_dir, version)
-    payload = build_result_payload(result, version=version, version_full=version_full)
+    payload = build_result_payload(
+        result,
+        version=version,
+        version_full=version_full,
+        lead_id=lead_id,
+        prior_call_count=prior_record.call_count if prior_record else (0 if lead_id else None),
+    )
     write_artifacts(
         run_dir, result.transcript, payload, version=version, version_full=version_full
     )
+
+    if store is not None and lead_id:
+        store.save(record_after_call(prior_record, lead_id, result))
 
     print(f"Run wrote to: {run_dir}")
     print(f"  termination_reason: {result.termination_reason}")
