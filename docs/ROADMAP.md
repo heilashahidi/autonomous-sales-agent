@@ -26,15 +26,15 @@ evaluation outrank stack-checkbox coverage.**
 | KB grounding, no hallucination | ✅ Done | — |
 | Real-time decisioning (next/pivot/escalate) | ✅ Done | — |
 | Transcript + outcome + version per call | ✅ Done | — |
-| **Real-time voice (STT/TTS/STS), low latency, barge-in** | ❌ Missing | **L1** |
-| **OpenAI framework** | 🔁 In progress | **L1** |
-| **LangChain** (orchestration spine) | ⬜ Planned | **L1** |
-| **Cross-call memory** (min-req) | ⬜ Planned | **L2** |
-| **KPI dashboard** (observability deliverable) | ❌ Missing | **L3** |
-| JavaScript / React / FastAPI | ⬜ Planned | **L3** (dashboard) |
-| **Doc set** (failure-mode, limitations, research notes) | 🟡 Partial | **L4** |
-| TensorFlow (confidence model) | ⏸ Conditional | **L5** (gated) |
-| Docker / cloud deploy (AWS/GCP) | ⏸ Deferred | TODOS |
+| **Real-time voice (STT/TTS), low latency, barge-in** | ✅ Done | L1 (`src/voice/`) |
+| **OpenAI framework** | ✅ Done | L1 (`providers/chat.py`) |
+| **LangChain** (orchestration spine) | ✅ Done | L1 (provider seam) |
+| **Cross-call memory** (min-req) | ✅ Done | L2 (`sales_agent/memory.py`) |
+| **KPI dashboard** (observability deliverable) | ✅ Done | L3 (`src/dashboard/`) |
+| JavaScript / React / FastAPI | ✅ Done | L3 (dashboard) + voice server |
+| **Doc set** (failure-mode, limitations, research, decision log) | ✅ Done | L4 (`docs/`) |
+| TensorFlow (confidence model) | ⏸ Conditional — reasoned omission | L5 (gated, see LIMITATIONS.md) |
+| Docker / cloud deploy (AWS/GCP) | 🟡 Dockerfile + runbook; deploy not run | TODOS P2 |
 | PII transcript corpus | ⏳ Provided later by Gauntlet | — |
 
 ## Scope decisions (CEO review, 2026-05-31, SELECTIVE EXPANSION)
