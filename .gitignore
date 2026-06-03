@@ -36,3 +36,4 @@ runs/
 
 # uv
 uv.lock.bak
+.gstack/

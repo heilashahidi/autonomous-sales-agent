@@ -1,0 +1,27 @@
+# Keep the build context small and secret-free. Cloud Build uploads this
+# context, so anything not needed at runtime should be excluded.
+.git
+.gitignore
+.venv
+__pycache__
+*.pyc
+*.pyo
+*.egg-info
+.pytest_cache
+.ruff_cache
+
+# Secrets never go in the image — injected as Cloud Run env/secrets instead.
+.env
+.env.*
+
+# Run artifacts and local-only state.
+runs/
+.claude/
+
+# Not needed by the voice server at runtime (docs, harness fixtures, demo
+# scripts, persona library are dev/CI assets — the server only needs src/ + web/).
+docs/
+demo/
+personas/
+tests/
+node_modules/
